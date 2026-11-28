@@ -26,7 +26,9 @@ talos-core/
   src/talos/
     config.py
     models.py
-    service.py
+    errors.py
+    __main__.py  # check-config
+    service.py   # Later: application service
     atlas/       # Planning
     nexus/       # Scheduling and routing
     forge/       # Provider adapters and execution
@@ -37,7 +39,7 @@ talos-core/
     command/     # Telegram and future web interface
     pulse/       # Telemetry
     bridge/      # Future scoped connectors
-    vault/       # Context gateway integration, not personal data
+    vault/       # Scoped context reads and delivery, not personal data
   frontend/     # Later
   tests/
   docs/
@@ -46,16 +48,20 @@ talos-core/
 ```
 
 ### Data and contracts
-- Goal: ID, owner, text, domain, creation time, priority, policy classification.
+- Content label: classification, domains, categories. Required on every content item, including goal text, context, artifacts and review input. Derived content takes the highest input classification and all input domains and categories.
+- Goal: ID, owner, text, domain, creation time, priority, content label.
 - Task: goal ID, role, requirements, acceptance criteria, dependencies, input artifact IDs, status, attempt budget.
 - Execution: task ID, provider, model if known, timestamps, exit status, redacted events, output artifact ID, usage observations.
 - Artifact: immutable version ID, content digest, local path, producer, provenance.
 - Verification: artifact version, independent provider, criteria-level verdicts, evidence, required fixes, deterministic check results.
-- Approval: exact artifact version/action digest, scope, owner, state, expiration, decision time.
+- Authorizations are three separate types that never substitute for one another:
+  - Disclosure grant: domain, category, purpose, destination, expiration, revocation state; single-use grants add the exact content digest.
+  - Artifact review approval: exact artifact version digest, owner, state, expiration, decision time.
+  - External action authorization: exact action digest and scope, owner, state, expiration, decision time. Not implemented in the PoC.
 - Provider state: configured capabilities, supported output formats, authentication state, concurrency, cooldown, last observed availability, estimated usage and confidence.
 
 ### Persistence
-SQLite with migrations, foreign keys, WAL and bounded transactions. Tables: goals, tasks, dependencies, executions, execution_events, artifacts, verifications, approvals, provider_observations. Keep API keys and private raw logs out of the DB. Use UTC timestamps; display local timezone (Europe/Zurich). Distinguish process lifecycle from task correctness. Reconcile interrupted runs on restart, never silently repeat consequential actions.
+SQLite with migrations, foreign keys, WAL and bounded transactions. Tables: goals, tasks, dependencies, executions, execution_events, artifacts, verifications, disclosure_grants, policy_decisions, review_approvals, provider_observations. An external action table is added only if such actions are ever designed. Keep API keys and private raw logs out of the DB. Use UTC timestamps; display local timezone (Europe/Zurich). Distinguish process lifecycle from task correctness. Reconcile interrupted runs on restart, never silently repeat consequential actions.
 
 ### Routing
 Use deterministic policy and capability matching, not an extra LLM call for every route. Exclude unavailable, unauthorized, unqualified, rate-limited or saturated providers and any provider that produced the artifact being independently reviewed. Prefer suitable capacity and reliability; unknown quota is unknown, not zero or full. Quota observations are advisory unless officially authoritative. Stable tie-breaking, clear reasons and bounded retries. Pause when no eligible provider is available. Do not treat rate limits as an invitation to circumvent provider policy.
@@ -67,8 +73,11 @@ Event-driven readiness: dependencies must be satisfied and resources available. 
 Separate public application code from private talos-vault. Organize permanent domains as directories, isolated temporary task branches/workspaces for draft changes where appropriate. Git checkpoints and diffs are useful recovery tools, not security boundaries. Keep personal data out of remote repos unless explicitly approved.
 
 ## Mandatory privacy gateway
-The storage contract and classifications in SAFETY.md are normative. Introduce a trusted privacy gateway before any provider invocation (including planning and review). It checks purpose, scope, data classification, destination and disclosure authorization, then supplies minimal immutable context. Workers have no direct vault access. Keep application code, vault, runtime state and credentials in four separate locations. A local-only task with no available local processor must remain pending. Persist metadata rather than sensitive message bodies by default; restrict artifact access and retention.
+The storage contract and classifications in SAFETY.md are normative. A trusted privacy gateway precedes every provider invocation (including planning and review). It checks purpose, task domain scope, content labels, destination and disclosure authorization, then supplies minimal immutable context. Sentinel decides (`sentinel/`); the vault gateway (`vault/`) is the only reader of vault content and delivers the exact bytes Sentinel allowed. Destinations and their locality are declared by trusted application code, never by configuration or by a provider. A local program that forwards data to a remote service is a cloud destination. Workers have no direct vault access. Keep application code, vault, runtime state and credentials in four separate locations. A local-only task with no available local processor must remain pending. Persist metadata rather than sensitive message bodies by default; restrict artifact access and retention.
 
+
+### Implementation status
+Phase 0 implements the labels, policy, in-memory disclosure grants, storage root checks, configuration and vault gateway. These run inside one process and are not operating-system isolation. See THREAT_MODEL.md and PROGRESS.md.
 
 ## Branding and deployment model
 

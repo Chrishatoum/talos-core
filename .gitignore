@@ -1,0 +1,29 @@
+# OS and editors
+.DS_Store
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets, private configuration and runtime state never belong in this checkout
+.env
+.env.*
+!.env.example
+config.toml
+talos.toml
+*.pem
+*.key
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.log
+talos-vault/

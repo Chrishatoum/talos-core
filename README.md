@@ -4,6 +4,35 @@
 
 A single-user, self-hosted assistant for study, personal knowledge, scheduling, writing and ordinary software development. Submit goals via Telegram; execute bounded tasks through interchangeable official AI CLIs; independently verify outputs; require human review for consequential decisions and authorization for external actions.
 
+## Development setup
+Phase 0 provides privacy foundations only: no providers, scheduler, persistence or Telegram.
+
+Requires Git, Python 3.12+ and [uv](https://docs.astral.sh/uv/). The first sync downloads dependencies.
+
+```sh
+uv sync --locked
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+```
+
+Tests use temporary directories and synthetic fixtures. They need a Git checkout and no credentials.
+
+### Check a configuration
+Create the four directories, keeping each outside the others (adjust `code` to your checkout):
+
+```sh
+mkdir -p ~/talos-vault ~/.local/share/talos ~/.config/talos
+chmod 700 ~/talos-vault ~/.local/share/talos ~/.config/talos
+cp config.example.toml ~/.config/talos/talos.toml
+chmod 600 ~/.config/talos/talos.toml
+# edit [storage] code = "/path/to/talos-core"
+uv run python -m talos check-config ~/.config/talos/talos.toml
+```
+
+Paths must not pass through symlinks. This checks the layout only; it does not isolate any process. Do not put real documents in the vault yet.
+
 ## Start here
 1. Read CLAUDE.md and docs/ARCHITECTURE.md.
 2. Implement Phase 0 in docs/PHASES.md, then proceed sequentially.

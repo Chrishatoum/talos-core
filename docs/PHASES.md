@@ -5,11 +5,11 @@ Create uv project, typed configuration, module skeleton, pytest suite, lint/type
 Acceptance: fresh checkout can run tests; invalid config produces understandable errors; no secrets tracked; restricted and unknown classifications denied for cloud; separate roots validated.
 
 ## Phase 1 — Provider interface
-Define provider contract for bounded, permitted prompts and standardized result/events. Fake providers simulate success, timeout, malformed response, rate limiting and auth error. Investigate official installed CLI capabilities before enabling each real adapter. Start with read/draft-only operations. Implement destination policy checks with fakes; real adapters remain disabled until isolation and privacy gates pass.
-Acceptance: same contract suite passes for fakes; real adapter smoke tests are opt-in and clearly reported; unavailable provider does not crash service.
+Define provider contract for bounded, permitted prompts and standardized result/events. Fake providers simulate success, timeout, malformed response, rate limiting and auth error. Investigate official installed CLI capabilities (documentation and help output, without sending model requests) before designing each real adapter. Start with read/draft-only operations. Implement destination policy checks with fakes; real adapters remain disabled and no live provider calls are made until isolation (Phase 2) and privacy gates pass and the owner approves.
+Acceptance: same contract suite passes for fakes; no live provider calls; unavailable provider does not crash service.
 
 ## Phase 2 — Execution engine
-Implement async lifecycle management of approved CLI subprocesses, output limits, cancellation, timeouts, concurrent stderr/stdout handling and terminal cleanup. Apply resource limits and isolation before live use. No shell interpolation or arbitrary subprocess commands.
+Implement async lifecycle management of approved CLI subprocesses, output limits, cancellation, timeouts, concurrent stderr/stdout handling and terminal cleanup. Apply resource limits and isolation before live use; any real adapter smoke test comes after these are tested, is opt-in and is clearly reported. No shell interpolation or arbitrary subprocess commands.
 Acceptance: fake subprocess fixtures test parallel execution, bounded concurrency, failure, cancellation, timeout and cleanup. No leaked capacity or orphaned processes in tests.
 
 ## Phase 3 — Durable persistence

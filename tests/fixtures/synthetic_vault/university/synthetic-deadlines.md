@@ -1,0 +1,2 @@
+SYNTHETIC FIXTURE
+Course EXAMPLE-101 assignment due 2099-01-15.

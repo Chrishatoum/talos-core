@@ -1,0 +1,16 @@
+# TALOS configuration template. Copy it OUTSIDE this checkout, into the config root,
+# then restrict it:  chmod 600 talos.toml
+# It must never contain credentials. It cannot define destinations, grants or policy.
+
+schema_version = 1
+
+# Registries: anything not listed here is denied.
+domains = ["university", "career", "coding", "schedule", "finance", "people", "projects"]
+categories = ["deadlines", "notes", "contacts", "budget"]
+
+[storage]
+# Four existing directories, none nested inside another, with no symlinks in their paths.
+code = "~/talos-core"
+vault = "~/talos-vault"
+state = "~/.local/share/talos"
+config = "~/.config/talos"

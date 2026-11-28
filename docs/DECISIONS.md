@@ -1,0 +1,38 @@
+# Decision record
+
+History and rationale. SAFETY.md and ARCHITECTURE.md state the current rules; this file
+says why. Add new entries at the end and mark superseded ones instead of rewriting them.
+
+## Owner-approved, 2026-11-28 (Phase 0)
+
+| ID | Decision | Rationale |
+|---|---|---|
+| D-001 | Disclosure rules are typed code (option A), applied by a pure function. | Exhaustively testable; a configuration mistake cannot open a disclosure path. Rejected: rules in TOML, external policy engine. |
+| D-002 | Configuration cannot loosen safety floors. | Policy files are writable by the same user and must not be a way around the rules. |
+| D-003 | Classification is a closed enum. Missing means RESTRICTED; unknown is denied everywhere. | A typo must never become permission. |
+| D-004 | Domains and categories are validated registries from configuration; unregistered values are denied. Purposes are a closed enum. | Domains and categories grow with use; purposes change only with code. |
+| D-005 | Domain (where data lives), category (what it is), purpose (why it is sent) and classification (which rules apply) are separate. Every content item carries a label. | The specification used "data category" without defining it, and only Goal had a classification. |
+| D-006 | INTERNAL needs a standing grant scoped to one domain, category, purpose, destination and expiry. | Resolves "approved categories" against "approval binds exact content": ordinary data gets narrow, expiring, reusable approval. |
+| D-007 | CONFIDENTIAL needs a single-use grant with the same scope plus the exact content digest. | Per-disclosure approval; altered content invalidates it. |
+| D-008 | Telegram receives PUBLIC content only. No grant overrides this. Any later exception must be explicit and user-controlled. | Bot chats are not end-to-end encrypted. |
+| D-009 | Disclosure authorization, human review of recommendations and external action authorization are three separate types. | Approval of one must never imply another. |
+| D-010 | No live provider calls until appropriate isolation and privacy controls are implemented and tested. | Replaces the Phase 1 opt-in smoke tests, which preceded the Phase 2 isolation work. |
+| D-011 | Phase 0 path validation is documented as a layout check, not process isolation. | It stops no process running as the same user. |
+| D-012 | `sentinel` decides; `vault` is the only reader and delivers only what Sentinel allows. | Removes the overlap between the two modules. |
+| D-013 | `.env.example` holds only `TALOS_CONFIG`; `.env` files are ignored by Git and not loaded. | Avoids inviting secrets into the checkout. |
+
+## Implementation choices made during Phase 0 (awaiting owner review)
+
+| ID | Choice | Rationale |
+|---|---|---|
+| I-001 | Configuration cannot define destinations. They are wired in code, and none are wired in the application yet. | A config entry could otherwise label a cloud service "local". |
+| I-002 | An item with several domains or categories needs a grant for every (domain, category) pair. | Conservative for derived content. |
+| I-003 | Grants live in memory only. | A restart discards approvals (fails closed). Persistence is Phase 3. |
+| I-004 | A single-use grant is spent when authorized, even if delivery then fails. Revoked or spent ids cannot be reused. | Prevents replay and double spending. |
+| I-005 | PUBLIC content may go to Telegram for any purpose. | Matches the approved table. |
+| I-006 | No manifest file format: the vault manifest is passed in by code. Unlisted files cannot be read. | A format is needed only once an interface loads real manifests. |
+| I-007 | Limits: 1 MiB per file, 32 files per delivery, 64 KiB config. Hidden paths, hard links, non-regular files and other filesystems are refused. | Small, bounded attack surface. |
+| I-008 | A vault repository is refused if its config has any remote, URL rewrite or include. | Conservative text check without running Git against private data. |
+| I-009 | The configured code root must contain the running package. | Stops a configuration from naming a decoy checkout. |
+| I-010 | The configuration file must be owner-only and inside the config root. | Protects the file that declares the roots and registries. |
+| I-011 | Dependencies: Pydantic (runtime); pytest, ruff, mypy (development); hatchling (build). The secret scan and network guard use the standard library. | Minimal supply chain, pinned in `uv.lock`. |

@@ -31,12 +31,26 @@ Paths are illustrative; deployment may use dedicated service-owned directories. 
 - CONFIDENTIAL: private correspondence/contacts, application history; explicit per-disclosure approval.
 - RESTRICTED: financial, health, identity and highly sensitive documents; local-only by default. PoC never processes these through cloud or Telegram.
 - SECRET: credentials, recovery codes, private keys; never include in model prompts or artifacts.
-Missing classification defaults to restricted. Derived artifacts inherit the highest input sensitivity until manually reclassified. Neither a model nor a redaction heuristic can downgrade it automatically.
+Classification is a closed set. Missing classification defaults to restricted; an unrecognized value is denied everywhere. Derived artifacts inherit the highest input sensitivity until manually reclassified. Neither a model nor a redaction heuristic can downgrade it automatically.
 
-The trusted privacy gateway selects minimal context. Workers receive only a task-specific projection, never a vault mount, database, full Git history, ambient connector credentials or another task's workspace. Deny by default; validate path containment including symlinks. Avoid unrestricted retrieval and recursive indexing. Apply the same rules to planning, testing, review, logs, notifications and backups. Approval must bind exact content digest, data category, purpose, provider/destination and expiry. Recheck before each transfer; fallback to another provider requires its own permission. Never fall back from local-only to cloud. If local-only verification is unavailable, wait for human review.
+Each content item also has domains (where it belongs) and categories (what it is), both from validated registries. Each transfer has a purpose from a closed set (planning, execution, review, notification). Unregistered values and unregistered or disabled destinations are denied, and a task may only touch domains in its scope.
+
+| Classification | Local processor | Cloud provider | Telegram |
+|---|---|---|---|
+| PUBLIC | allowed | allowed | allowed |
+| INTERNAL | allowed | standing grant | denied |
+| CONFIDENTIAL | allowed | single-use exact grant | denied |
+| RESTRICTED or missing | allowed | denied | denied |
+| SECRET | denied | denied | denied |
+
+"Allowed" still requires a registered, enabled destination, registered labels and an in-scope domain. These are safety floors enforced in code; configuration cannot loosen them. A standing grant names exactly one domain, category, purpose, destination and expiration, with no wildcards. A single-use grant names the same plus the exact content digest. Revocation applies from the next check. Any later Telegram exception must be explicit and user-controlled, and requires changing these rules.
+
+Disclosure authorization, human review of a recommendation and authorization of an external action are separate. None implies another.
+
+The trusted privacy gateway selects minimal context. Workers receive only a task-specific projection, never a vault mount, database, full Git history, ambient connector credentials or another task's workspace. Deny by default; validate path containment including symlinks. Avoid unrestricted retrieval and recursive indexing. Path and storage checks inside the TALOS process are not operating-system isolation and must not be described as such. Apply the same rules to planning, testing, review, logs, notifications and backups. Approval must bind exact content digest, data category, purpose, provider/destination and expiry. Recheck before each transfer; fallback to another provider requires its own permission. Never fall back from local-only to cloud. If local-only verification is unavailable, wait for human review.
 
 ## Telegram and cloud
 Telegram bot messages are not end-to-end encrypted secret chats. Use synthetic inputs for PoC and status-only notifications for private data. Do not send confidential text, attachments or sensitive previews through the bot; use a private local interface instead. Require authenticated local review for sensitive disclosure approvals. Cloud CLIs transmit authorized input to providers; verify current retention, training controls and terms before any non-synthetic disclosure. Do not promise zero retention or perfect redaction.
 
 ## Pre-live privacy gates
-Test with synthetic fixtures only: unauthorized domain access denied; unclassified data blocked; local-only routing cannot select cloud; reviewer requires separate disclosure authorization; altered artifact invalidates approval; logs and Telegram notifications omit sensitive payloads; no credentials in prompts, test output or Git; revoked access fails closed. Document isolation and limitations. Do not enable a real provider or real personal vault until the relevant controls are demonstrated and owner explicitly approves. If the selected CLI cannot be isolated appropriately, leave it disabled.
+Test with synthetic fixtures only: unauthorized domain access denied; unclassified data blocked; local-only routing cannot select cloud; reviewer requires separate disclosure authorization; altered artifact invalidates approval; logs and Telegram notifications omit sensitive payloads; no credentials in prompts, test output or Git; revoked access fails closed. Document isolation and limitations. Make no live provider call, including smoke tests, until appropriate isolation and privacy controls are implemented and tested. Do not enable a real provider or real personal vault until the relevant controls are demonstrated and owner explicitly approves. If the selected CLI cannot be isolated appropriately, leave it disabled.

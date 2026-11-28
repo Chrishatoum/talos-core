@@ -1,0 +1,134 @@
+import threading
+from datetime import datetime
+
+import pytest
+from pydantic import ValidationError
+
+from talos.errors import GrantError
+from talos.models import Classification
+from talos.sentinel.authorizer import DisclosureAuthorizer
+from talos.sentinel.grants import GrantStore, StandingGrant
+from talos.sentinel.policy import ReasonCode
+from tests.builders import LATER, NOW, REGISTRY, exact, item, request, standing
+
+
+def authorizer(store: GrantStore, now: datetime = NOW) -> DisclosureAuthorizer:
+    return DisclosureAuthorizer(REGISTRY, store, clock=lambda: now)
+
+
+@pytest.mark.parametrize("field", ["domain", "category", "destination_id"])
+@pytest.mark.parametrize("value", ["*", "", "Any Thing"])
+def test_grants_have_no_wildcards(field: str, value: str) -> None:
+    with pytest.raises(ValidationError):
+        standing(**{field: value})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("field", ["domain", "category", "purpose", "destination_id", "expires_at"])
+def test_standing_grant_requires_every_dimension(field: str) -> None:
+    data = dict(standing())
+    del data[field]
+    with pytest.raises(ValidationError):
+        StandingGrant.model_validate(data)
+
+
+def test_grant_expiry_must_be_timezone_aware() -> None:
+    with pytest.raises(ValidationError):
+        standing(expires_at=datetime(2030, 1, 2))
+
+
+@pytest.mark.parametrize("digest", ["", "abc", "Z" * 64])
+def test_exact_grant_requires_a_sha256_digest(digest: str) -> None:
+    with pytest.raises(ValidationError):
+        exact(digest)
+
+
+def test_store_accepts_only_disclosure_grants() -> None:
+    class ReviewApproval:
+        grant_id = "r1"
+
+    class Subclass(StandingGrant):
+        pass
+
+    store = GrantStore()
+    for impostor in (ReviewApproval(), Subclass.model_validate(dict(standing())), "approved"):
+        with pytest.raises(GrantError):
+            store.add(impostor)  # type: ignore[arg-type]
+
+
+def test_exact_grant_is_single_use() -> None:
+    content = item(Classification.CONFIDENTIAL)
+    store = GrantStore()
+    store.add(exact(content.digest))
+    gate = authorizer(store)
+    assert gate.authorize(request(content)).allowed
+    assert gate.authorize(request(content)).reason is ReasonCode.EXACT_GRANT_REQUIRED
+
+
+def test_standing_grant_is_reusable_until_expiry() -> None:
+    store = GrantStore()
+    store.add(standing())
+    assert authorizer(store).authorize(request(item())).allowed
+    assert authorizer(store).authorize(request(item())).allowed
+    assert not authorizer(store, now=LATER).authorize(request(item())).allowed
+
+
+def test_denied_request_does_not_consume_grants() -> None:
+    approved = item(Classification.CONFIDENTIAL)
+    blocked = item(Classification.RESTRICTED, content=b"blocked")
+    store = GrantStore()
+    store.add(exact(approved.digest))
+    gate = authorizer(store)
+    assert not gate.authorize(request(approved, blocked)).allowed
+    assert gate.authorize(request(approved)).allowed
+
+
+def test_revocation_fails_closed_on_the_next_transfer() -> None:
+    store = GrantStore()
+    store.add(standing())
+    gate = authorizer(store)
+    assert gate.authorize(request(item())).allowed
+    store.revoke("s1")
+    assert not gate.authorize(request(item())).allowed
+
+
+@pytest.mark.parametrize("spent_by", ["revoke", "consume"])
+def test_spent_grant_ids_cannot_be_reused(spent_by: str) -> None:
+    content = item(Classification.CONFIDENTIAL)
+    store = GrantStore()
+    store.add(exact(content.digest))
+    if spent_by == "revoke":
+        store.revoke("e1")
+    else:
+        authorizer(store).authorize(request(content))
+    with pytest.raises(GrantError):
+        store.add(exact(content.digest))
+
+
+def test_revoking_an_unknown_grant_is_an_error() -> None:
+    with pytest.raises(GrantError):
+        GrantStore().revoke("nope")
+
+
+def test_new_store_holds_no_grants() -> None:
+    assert GrantStore().usable() == ()
+
+
+def test_concurrent_requests_cannot_double_spend() -> None:
+    content = item(Classification.CONFIDENTIAL)
+    for _ in range(20):
+        store = GrantStore()
+        store.add(exact(content.digest))
+        gate = authorizer(store)
+        barrier = threading.Barrier(8)
+        results: list[bool] = []
+
+        def attempt() -> None:
+            barrier.wait()  # noqa: B023
+            results.append(gate.authorize(request(content)).allowed)  # noqa: B023
+
+        threads = [threading.Thread(target=attempt) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert results.count(True) == 1
