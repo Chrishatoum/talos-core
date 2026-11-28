@@ -5,11 +5,11 @@ Record for each milestone: changes, test commands/results, known limitations, se
 - Privacy-first specification updated.
 - Renamed project to TALOS and documented subsystem branding; no implementation changes.
 - 2026-11-28: Phase 0 plan approved by the owner (decisions D-001 to D-013).
-- 2026-11-28: review of `31748c0` returned "pass with conditions"; owner approved D-014.
+- 2026-11-28: review of `f7f2a8c` returned "pass with conditions"; owner approved D-014.
 
 ## Phase 0: Foundation
 **Status: review fixes committed on branch `phase-0` and passed a follow-up review; awaiting
-owner sign-off. Not merged, not pushed.**
+owner sign-off. Pushed to GitHub, not merged.**
 
 ### Changes
 - uv project, lockfile, ruff, strict mypy, pytest.
@@ -21,7 +21,7 @@ owner sign-off. Not merged, not pushed.**
 - THREAT_MODEL.md and DECISIONS.md added; README, ARCHITECTURE, SAFETY and PHASES updated.
 
 ### Review follow-up (2026-11-28)
-The review was supplied by the owner; it covered `31748c0` against `main`.
+The review was supplied by the owner; it covered `f7f2a8c` against `main`.
 
 | Finding | Outcome |
 |---|---|
@@ -33,7 +33,7 @@ The review was supplied by the owner; it covered `31748c0` against `main`.
 | Low: unknown config keys echoed | Fixed. Messages name the containing table, not the key. |
 | Low: repeated hashing and sorting in grant matching | Fixed. |
 
-Working tree on top of `31748c0`, macOS, Python 3.12.13, existing environment, offline:
+Working tree on top of `f7f2a8c`, macOS, Python 3.12.13, existing environment, offline:
 `pytest` 351 passed; `ruff check` no findings; `ruff format --check` 54 files formatted;
 `mypy` no issues in 40 source files. Not rerun: fresh clone, Python 3.14, mutation check,
 `check-config` by hand.
@@ -43,7 +43,7 @@ It reports 351 tests passed, ruff lint and format clean, mypy clean across 40 so
 `git diff --check` clean, on macOS with Python 3.12.13 in the existing environment. Fresh
 installation, Python 3.14 and Ubuntu were outside that rerun.
 
-### Test results (2026-11-28, macOS 26.5.2, fresh clone of `e2b5af1`, empty uv cache)
+### Test results (2026-11-28, macOS 26.5.2, fresh clone of `32c832c`, empty uv cache)
 | Command | Result |
 |---|---|
 | `uv sync --locked` | exit 0 |
@@ -90,7 +90,7 @@ The mutation check was a one-off script and is not part of the repository.
 - Application code, dependencies and the system clock are trusted.
 
 ### Security review
-Self-review and the mutation check for `31748c0`, then the review and follow-up review above.
+Self-review and the mutation check for `f7f2a8c`, then the review and follow-up review above.
 Limitations are listed in THREAT_MODEL.md.
 
 ### Deferred requirements
