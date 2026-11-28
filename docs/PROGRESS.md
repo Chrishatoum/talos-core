@@ -5,9 +5,11 @@ Record for each milestone: changes, test commands/results, known limitations, se
 - Privacy-first specification updated.
 - Renamed project to TALOS and documented subsystem branding; no implementation changes.
 - 2026-11-28: Phase 0 plan approved by the owner (decisions D-001 to D-013).
+- 2026-11-28: review of `31748c0` returned "pass with conditions"; owner approved D-014.
 
 ## Phase 0: Foundation
-**Status: implemented on branch `phase-0`, awaiting owner review. Not merged, not pushed.**
+**Status: review fixes committed on branch `phase-0` and passed a follow-up review; awaiting
+owner sign-off. Not merged, not pushed.**
 
 ### Changes
 - uv project, lockfile, ruff, strict mypy, pytest.
@@ -17,6 +19,29 @@ Record for each milestone: changes, test commands/results, known limitations, se
 - Fake recipients, synthetic fixtures, privacy tests, secret scan, network guard.
 - Placeholder packages for later subsystems (docstrings only).
 - THREAT_MODEL.md and DECISIONS.md added; README, ARCHITECTURE, SAFETY and PHASES updated.
+
+### Review follow-up (2026-11-28)
+The review was supplied by the owner; it covered `31748c0` against `main`.
+
+| Finding | Outcome |
+|---|---|
+| Medium 1: malformed registry shape raised a traceback | Fixed; config and CLI regression tests. |
+| Medium 2: directories inside bare repositories accepted | Fixed for vault, state and config; regression tests. |
+| Medium 3: one single-use grant covered repeated items | Fixed per D-014; policy and gateway tests. |
+| Medium 4: filesystem guarantees overstated | Documented in THREAT_MODEL.md. Code changes deferred to before live data. |
+| Low: two readings of digest binding | SAFETY.md clarified: digest required for single-use grants only. |
+| Low: unknown config keys echoed | Fixed. Messages name the containing table, not the key. |
+| Low: repeated hashing and sorting in grant matching | Fixed. |
+
+Working tree on top of `31748c0`, macOS, Python 3.12.13, existing environment, offline:
+`pytest` 351 passed; `ruff check` no findings; `ruff format --check` 54 files formatted;
+`mypy` no issues in 40 source files. Not rerun: fresh clone, Python 3.14, mutation check,
+`check-config` by hand.
+
+Follow-up review of these changes before commit (supplied by the owner): **pass for Phase 0**.
+It reports 351 tests passed, ruff lint and format clean, mypy clean across 40 source files and
+`git diff --check` clean, on macOS with Python 3.12.13 in the existing environment. Fresh
+installation, Python 3.14 and Ubuntu were outside that rerun.
 
 ### Test results (2026-11-28, macOS 26.5.2, fresh clone of `e2b5af1`, empty uv cache)
 | Command | Result |
@@ -65,8 +90,8 @@ The mutation check was a one-off script and is not part of the repository.
 - Application code, dependencies and the system clock are trusted.
 
 ### Security review
-Self-review and the mutation check only. No independent review. Limitations are listed in
-THREAT_MODEL.md.
+Self-review and the mutation check for `31748c0`, then the review and follow-up review above.
+Limitations are listed in THREAT_MODEL.md.
 
 ### Deferred requirements
 | Needed by | Requirement |
@@ -78,8 +103,9 @@ THREAT_MODEL.md.
 | Phase 5 | "Provider" versus "vendor" independence across artifact lineage; sandbox for running model-written tests. |
 | Phase 6 | Review approval type; authenticated local interface for approvals (no phase currently builds one); reclassification workflow; showing the owner exact content and digest before a grant. |
 | Phase 7 | Fixed status-only notification templates; reconcile "receives verified draft" with PUBLIC-only Telegram. |
+| Before live data | Bind config containment to the opened file; enforce or verify vault mount boundaries on the target host. |
 | Phase 8 | Encryption method, backups, deeper root checks (ancestors, ACLs, file modes). |
 | Open | Vault manifest file format; maximum lifetime for standing grants; CI. |
 
 ### Approval
-Owner review: **pending**. Phase 1: not started.
+Owner review: **pending**. The review conditions are resolved according to the follow-up review. Phase 1: not started.

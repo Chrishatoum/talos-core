@@ -24,8 +24,8 @@ def test_valid_configuration_loads(layout: Layout) -> None:
         (lambda t: t.replace('domains = ["university"]', 'domains = ["*"]'), "domains"),
         (lambda t: t.replace('domains = ["university"]', 'domains = "university"'), "domains"),
         (lambda t: t.replace('categories = ["deadlines"]\n', ""), "categories"),
-        (lambda t: "surprise = 1\n" + t, "surprise"),
-        (lambda t: t + 'extra = "/x"\n', "storage.extra"),
+        (lambda t: "surprise = 1\n" + t, "top level: unknown key"),
+        (lambda t: t + 'extra = "/x"\n', "storage: unknown key"),
         (lambda t: "\n".join(x for x in t.splitlines() if "state =" not in x), "storage.state"),
         (lambda t: t.replace("[storage]", "[storage"), "TOML.*line"),
     ],
@@ -43,7 +43,7 @@ def test_configuration_cannot_define_destinations_or_loosen_policy(
     layout: Layout, section: str
 ) -> None:
     path = layout.write_config(layout.config_text() + f"\n[{section}]\nallow = true\n")
-    with pytest.raises(ConfigError, match=section):
+    with pytest.raises(ConfigError, match="top level: unknown key"):
         load_installation(path, package_dir=layout.package)
 
 
@@ -61,6 +61,36 @@ def test_errors_never_echo_values(layout: Layout, text: str) -> None:
         load_installation(layout.write_config(text), package_dir=layout.package)
     assert "CANARY" not in str(caught.value)
     assert caught.value.__suppress_context__
+
+
+@pytest.mark.parametrize("field", ["domains", "categories"])
+@pytest.mark.parametrize(
+    "entries",
+    ['[["CANARY"]]', '[{ name = "CANARY" }]', '["ok", ["CANARY"]]', "[1]", "{ CANARY = 1 }"],
+)
+def test_malformed_registry_shapes_are_reported(layout: Layout, field: str, entries: str) -> None:
+    lines = layout.config_text().splitlines()
+    text = "\n".join(f"{field} = {entries}" if x.startswith(f"{field} =") else x for x in lines)
+    with pytest.raises(ConfigError, match=field) as caught:
+        load_installation(layout.write_config(text), package_dir=layout.package)
+    assert "CANARY" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda t: "CANARY = 1\n" + t,
+        lambda t: '"CANARY.with.dots" = 1\n' + t,
+        lambda t: t + 'CANARY = "/x"\n',
+        lambda t: t + "[CANARY]\n",
+        lambda t: t + "[storage.CANARY]\n",
+    ],
+)
+def test_errors_never_echo_unknown_keys(layout: Layout, mutate: Callable[[str], str]) -> None:
+    path = layout.write_config(mutate(layout.config_text()))
+    with pytest.raises(ConfigError, match="unknown key") as caught:
+        load_installation(path, package_dir=layout.package)
+    assert "CANARY" not in str(caught.value)
 
 
 def test_missing_file(layout: Layout) -> None:

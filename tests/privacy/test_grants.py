@@ -132,3 +132,43 @@ def test_concurrent_requests_cannot_double_spend() -> None:
         for thread in threads:
             thread.join()
         assert results.count(True) == 1
+
+
+def test_single_use_grant_covers_only_one_item_in_a_batch() -> None:
+    content = item(Classification.CONFIDENTIAL)
+    store = GrantStore()
+    store.add(exact(content.digest))
+    gate = authorizer(store)
+    decision = gate.authorize(request(content, content))
+    assert decision.reason is ReasonCode.EXACT_GRANT_REQUIRED
+    assert decision.consumed_grant_ids == ()
+    assert gate.authorize(request(content)).allowed
+
+
+def test_each_identical_item_spends_its_own_grant() -> None:
+    content = item(Classification.CONFIDENTIAL)
+    store = GrantStore()
+    for grant_id in ("e1", "e2", "e3"):
+        store.add(exact(content.digest, grant_id=grant_id))
+    decision = authorizer(store).authorize(request(content, content))
+    assert decision.allowed
+    assert decision.consumed_grant_ids == ("e1", "e2")
+    assert [grant.grant_id for grant in store.usable()] == ["e3"]
+
+
+def test_reservation_applies_to_every_domain_and_category_pair() -> None:
+    content = item(Classification.CONFIDENTIAL, categories=("deadlines", "contacts"))
+    store = GrantStore()
+    for grant_id, category in (("e1", "deadlines"), ("e2", "contacts"), ("e3", "deadlines")):
+        store.add(exact(content.digest, grant_id=grant_id, category=category))
+    gate = authorizer(store)
+    assert not gate.authorize(request(content, content)).allowed
+    store.add(exact(content.digest, grant_id="e4", category="contacts"))
+    assert gate.authorize(request(content, content)).allowed
+    assert store.usable() == ()
+
+
+def test_standing_grant_covers_every_matching_item_in_a_batch() -> None:
+    store = GrantStore()
+    store.add(standing())
+    assert authorizer(store).authorize(request(item(), item())).allowed

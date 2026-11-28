@@ -32,3 +32,15 @@ def test_failure_is_explained_without_a_traceback(
 def test_missing_path_is_explained(layout: Layout, capsys: pytest.CaptureFixture[str]) -> None:
     assert run(layout, "check-config") == 1
     assert "TALOS_CONFIG" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("domains", ['[["x"]]', "[{ a = 1 }]"])
+def test_malformed_registry_shape_is_explained_without_a_traceback(
+    layout: Layout, capsys: pytest.CaptureFixture[str], domains: str
+) -> None:
+    text = layout.config_text().replace('domains = ["university"]', f"domains = {domains}")
+    assert run(layout, "check-config", str(layout.write_config(text))) == 1
+    captured = capsys.readouterr()
+    assert "domains" in captured.err
+    assert "Traceback" not in captured.err
+    assert captured.out == ""

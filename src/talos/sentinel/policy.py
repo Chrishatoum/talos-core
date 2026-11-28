@@ -58,7 +58,10 @@ def evaluate(
     grants: Sequence[DisclosureGrant],
     now: datetime,
 ) -> Decision:
-    """Allow the request only if every item in it is allowed."""
+    """Allow the request only if every item in it is allowed.
+
+    A single-use grant covers one item occurrence: identical items each need their own.
+    """
     destination = registry.destination(request.destination_id)
     destination_id = destination.destination_id if destination else None
     purpose = request.purpose if isinstance(request.purpose, Purpose) else None
@@ -84,7 +87,7 @@ def evaluate(
     used: set[str] = set()
     consumed: set[str] = set()
 
-    for item in request.items:
+    for item, digest in zip(request.items, digests, strict=True):
         try:
             level = effective_classification(item.label.classification)
         except ValueError:
@@ -120,7 +123,9 @@ def evaluate(
                         [
                             g
                             for g in live
-                            if type(g) is ExactGrant and g.content_digest == item.digest
+                            if type(g) is ExactGrant
+                            and g.content_digest == digest
+                            and g.grant_id not in consumed  # reserved by an earlier item
                         ],
                         destination.destination_id,
                         purpose,
@@ -169,15 +174,18 @@ def _cover(
     """Grant ids covering every (domain, category) pair of the item, or None."""
     chosen: set[str] = set()
     for domain, category in product(sorted(item.label.domains), sorted(item.label.categories)):
-        matches = sorted(
-            g.grant_id
-            for g in grants
-            if g.domain == domain
-            and g.category == category
-            and g.destination_id == destination_id
-            and g.purpose is purpose
+        match = min(
+            (
+                g.grant_id
+                for g in grants
+                if g.domain == domain
+                and g.category == category
+                and g.destination_id == destination_id
+                and g.purpose is purpose
+            ),
+            default=None,
         )
-        if not matches:
+        if match is None:
             return None
-        chosen.add(matches[0])
+        chosen.add(match)
     return chosen

@@ -109,13 +109,18 @@ def _inside_worktree(paths: tuple[Path, ...]) -> bool:
     return any(os.path.lexists(p / ".git") for p in paths)
 
 
+def _inside_repository(paths: tuple[Path, ...]) -> bool:
+    return _inside_worktree(paths) or any(_looks_bare(p) for p in paths)
+
+
 def _check_no_git(role: str, path: Path) -> None:
-    if _inside_worktree((path, *path.parents)) or _looks_bare(path):
+    if _inside_repository((path, *path.parents)):
         raise StorageRootError(f"{role} root: must not be inside or be a Git repository")
 
 
 def _check_vault_git(vault: Path) -> None:
-    if _inside_worktree(tuple(vault.parents)) or _looks_bare(vault):
+    # The vault may keep its own worktree history, so only its parents are checked for that.
+    if _inside_repository(tuple(vault.parents)) or _looks_bare(vault):
         raise StorageRootError("vault root: must not be nested in or be a bare Git repository")
     git = vault / ".git"
     if not os.path.lexists(git):

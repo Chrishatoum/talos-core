@@ -25,7 +25,8 @@ isolation.
 | Cross-domain access by a task | Enforced | Task domain scope. |
 | Over-broad, expired, revoked or replayed approval | Enforced in memory | Exact scoping, expiry, single use, no id reuse. |
 | Content changed after approval | Enforced | Digest of the bytes actually delivered. |
-| Path traversal, symlink, hard link, special file escapes | Enforced | Component-by-component open without following symlinks. |
+| Path traversal, symlink, hard link, special file escapes | Enforced for vault reads, except mount aliases | Component-by-component open without following symlinks. |
+| Config file swapped or redirected while loading | Partly | Containment is checked by path, separately from the opened file. |
 | Vault, state or config placed in the checkout or each other | Checked at load | Identity-based overlap and Git checks. |
 | Content leaking through errors or logs | Partly | Payload excluded from repr and serialization; errors omit values and paths. There is no logging system yet. |
 | Secrets committed to Git | Backstop only | `.gitignore` and a pattern scan of current files. History is not scanned. |
@@ -42,6 +43,11 @@ isolation.
   mislabelled PUBLIC.
 - Anyone who can run code in the process can create grants. There is no owner
   authentication yet.
+- The config file is opened by path, refusing a symlink only as the final component.
+  Containment in the config root is then checked by resolving the path again, so it is not
+  bound to the file that was read. A concurrent change to the path can defeat it.
+- The vault reader compares device numbers, which detects another filesystem but not a
+  mount (for example a Linux bind mount) of a directory on the same filesystem.
 - Root checks happen at load time. Apart from the vault root's identity, later changes are
   not detected. Permissions of parent directories, files inside roots, macOS ACLs and
   repositories nested inside the vault are not inspected.

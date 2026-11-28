@@ -60,6 +60,8 @@ class ContextGateway:
         """Read the listed files, authorize them for this destination, then send them."""
         if not 0 < len(paths) <= MAX_ITEMS:
             raise ContextAccessError(f"number of items must be between 1 and {MAX_ITEMS}")
+        if len(set(paths)) != len(paths):
+            raise ContextAccessError("a file is listed more than once")
         recipient = self._recipients.get(destination_id)
         if recipient is None:
             raise ContextAccessError("no recipient is wired for this destination")

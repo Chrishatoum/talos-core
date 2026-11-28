@@ -205,6 +205,20 @@ def test_bare_repository_as_private_root_is_rejected(layout: Layout, role: str) 
         check(layout)
 
 
+@pytest.mark.parametrize("role", PRIVATE)
+@pytest.mark.parametrize("depth", ["data", "objects/data"])
+def test_private_root_inside_a_bare_repository_is_rejected(
+    layout: Layout, role: str, depth: str
+) -> None:
+    repo = make_dir(layout.base / "bare.git")
+    (repo / "HEAD").write_text("ref: refs/heads/main\n")
+    make_dir(repo / "objects")
+    make_dir(repo / "refs")
+    inner = make_dir(repo / depth)
+    with pytest.raises(StorageRootError, match=rf"{role} root.*Git"):
+        check(layout, {role: inner})
+
+
 def test_error_messages_do_not_contain_paths(layout: Layout) -> None:
     layout.state.chmod(0o755)
     with pytest.raises(StorageRootError) as caught:

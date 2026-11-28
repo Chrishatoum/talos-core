@@ -30,7 +30,12 @@ def _to_path(value: object) -> object:
 
 
 def _to_names(value: object) -> object:
-    return frozenset(value) if isinstance(value, list) else value
+    if not isinstance(value, list):
+        return value
+    # Check before building the set: nested arrays and tables are unhashable.
+    if not all(isinstance(entry, str) for entry in value):
+        raise ValueError("every entry must be a name")
+    return frozenset(value)
 
 
 ConfigPath = Annotated[Path, BeforeValidator(_to_path)]
@@ -117,10 +122,19 @@ def _parse(text: str) -> Config:
         return Config.model_validate(document)
     except ValidationError as error:
         problems = "\n".join(
-            f"  {'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
+            f"  {_describe(item['type'], item['loc'], item['msg'])}"
             for item in error.errors(include_input=False, include_url=False)
         )
         raise ConfigError(f"invalid configuration:\n{problems}") from None
+
+
+def _describe(kind: str, location: tuple[int | str, ...], message: str) -> str:
+    # An unknown key is file content, so name only the table that holds it. Every other
+    # location is built from field names in the schema and list positions.
+    if kind == "extra_forbidden":
+        location, message = location[:-1], "unknown key (name not shown)"
+    where = ".".join(str(part) for part in location) or "top level"
+    return f"{where}: {message}"
 
 
 def _position(message: str) -> str:

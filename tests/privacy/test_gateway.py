@@ -169,6 +169,32 @@ def test_one_blocked_file_blocks_the_batch(world: World) -> None:
     assert world.nothing_sent()
 
 
+@pytest.mark.parametrize("to", [CLOUD.destination_id, LOCAL.destination_id])
+def test_repeated_path_is_refused_and_spends_nothing(world: World, to: str) -> None:
+    digest = sha256((world.vault / CONTACTS).read_bytes()).hexdigest()
+    for grant_id in ("e1", "e2"):
+        world.store.add(exact(digest, grant_id=grant_id, domain="career", category="contacts"))
+    with pytest.raises(ContextAccessError, match="more than once"):
+        world.deliver(CONTACTS, CONTACTS, to=to)
+    assert world.nothing_sent()
+    assert len(world.store.usable()) == 2
+
+
+def test_identical_files_each_need_their_own_single_use_grant(layout: Layout) -> None:
+    copy = "career/synthetic-contacts-copy.md"
+    world = build(layout, {**MANIFEST, copy: MANIFEST[CONTACTS]})
+    content = (world.vault / CONTACTS).read_bytes()
+    (world.vault / copy).write_bytes(content)
+    digest = sha256(content).hexdigest()
+    world.store.add(exact(digest, domain="career", category="contacts"))
+    with pytest.raises(DisclosureDeniedError):
+        world.deliver(CONTACTS, copy)
+    assert world.nothing_sent()
+    world.store.add(exact(digest, grant_id="e2", domain="career", category="contacts"))
+    world.deliver(CONTACTS, copy)
+    assert world.store.usable() == ()
+
+
 def test_failed_delivery_still_spends_the_single_use_grant(world: World) -> None:
     digest = sha256((world.vault / CONTACTS).read_bytes()).hexdigest()
     world.store.add(exact(digest, domain="career", category="contacts"))

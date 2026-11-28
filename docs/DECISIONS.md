@@ -20,6 +20,7 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | D-011 | Phase 0 path validation is documented as a layout check, not process isolation. | It stops no process running as the same user. |
 | D-012 | `sentinel` decides; `vault` is the only reader and delivers only what Sentinel allows. | Removes the overlap between the two modules. |
 | D-013 | `.env.example` holds only `TALOS_CONFIG`; `.env` files are ignored by Git and not loaded. | Avoids inviting secrets into the checkout. |
+| D-014 | A single-use grant covers one item occurrence. Identical items each need their own grant, and the gateway refuses a repeated path. Refines D-007. | One approval must not hand over the approved bytes more than once. Rejected: one grant per transfer. |
 
 ## Implementation choices made during Phase 0 (awaiting owner review)
 
