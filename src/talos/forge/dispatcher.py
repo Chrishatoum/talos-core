@@ -8,15 +8,19 @@ could still call a provider directly.
 import math
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 
 from talos.errors import DispatchError
 from talos.forge.contract import (
     Provider,
     ProviderEvent,
+    ProviderFailure,
     ProviderRequest,
     ProviderStatus,
     Usage,
 )
+from talos.forge.events import EventRecorder
+from talos.forge.validation import check_failure, check_reply
 from talos.models import (
     ContentItem,
     DestinationKind,
@@ -37,6 +41,19 @@ DEFAULT_TIMEOUT_SECONDS = 120.0
 MAX_TIMEOUT_SECONDS = 600.0
 
 _PROVIDER_KINDS = (DestinationKind.LOCAL_PROCESSOR, DestinationKind.CLOUD_PROVIDER)
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    """A provider call reduced to validated values."""
+
+    status: ProviderStatus
+    content: bytes | None = None
+    usage: Usage | None = None
+    retry_after_seconds: int | None = None
+
+
+_MALFORMED = _Outcome(ProviderStatus.MALFORMED_RESPONSE)
 
 
 class DispatchRequest(StrictModel):
@@ -106,24 +123,32 @@ class Dispatcher:
         )
         if not decision.allowed:
             raise DisclosureDeniedError(decision)
-        reply = await provider.run(
+        recorder = EventRecorder(request.max_output_bytes)
+        outcome = await _call(
+            provider,
             ProviderRequest(
                 instruction=request.instruction,
                 context=context,
                 purpose=request.purpose,
                 max_output_bytes=request.max_output_bytes,
             ),
-            lambda event: None,
+            recorder,
         )
+        events = recorder.finish()
+        output = None
+        if outcome.content is not None:
+            label = derive_label([item.label for item in items])
+            output = ContentItem(label=label, content=outcome.content)
         return DispatchResult(
-            status=ProviderStatus.SUCCESS,
+            status=outcome.status,
             destination_id=destination.destination_id,
             vendor=destination.vendor,
-            output=ContentItem(
-                label=derive_label([item.label for item in items]),
-                content=reply.text.encode(),
-            ),
+            output=output,
+            usage=outcome.usage,
+            retry_after_seconds=outcome.retry_after_seconds,
             decision=decision,
+            events=events,
+            dropped_events=recorder.dropped,
         )
 
     def _gather(self, request: DispatchRequest) -> tuple[ContentItem, ...]:
@@ -149,3 +174,22 @@ class Dispatcher:
                 # Suppress the cause: it quotes the bytes.
                 raise DispatchError("every item must be UTF-8 text") from None
         return context
+
+
+async def _call(provider: Provider, request: ProviderRequest, recorder: EventRecorder) -> _Outcome:
+    """Ask once. A provider exception's message is never read, logged or chained."""
+    try:
+        reply = await provider.run(request, recorder.emit)
+    except ProviderFailure as failure:
+        checked = check_failure(failure)
+        if checked is None:
+            return _MALFORMED
+        status, usage, retry = checked
+        return _Outcome(status, usage=usage, retry_after_seconds=retry)
+    except Exception:
+        return _Outcome(ProviderStatus.PROVIDER_ERROR)
+    answer = check_reply(reply, request.max_output_bytes)
+    if answer is None:
+        return _MALFORMED
+    content, usage = answer
+    return _Outcome(ProviderStatus.SUCCESS, content=content, usage=usage)
