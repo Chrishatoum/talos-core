@@ -11,9 +11,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Protocol
 
-from talos.errors import ContextAccessError, TalosError
+from talos.errors import ContextAccessError
 from talos.models import ContentItem, ContentLabel, DisclosureRequest, Purpose, TaskScope
-from talos.sentinel.authorizer import DisclosureAuthorizer
+from talos.sentinel.authorizer import DisclosureAuthorizer, DisclosureDeniedError
 from talos.sentinel.policy import Decision
 from talos.sentinel.roots import StorageRoots
 
@@ -23,12 +23,6 @@ MAX_ITEMS = 32
 
 class Recipient(Protocol):
     def receive(self, items: tuple[ContentItem, ...]) -> None: ...
-
-
-class DisclosureDeniedError(TalosError):
-    def __init__(self, decision: Decision) -> None:
-        super().__init__(f"disclosure denied: {decision.reason.value}")
-        self.decision = decision
 
 
 class VaultReader:

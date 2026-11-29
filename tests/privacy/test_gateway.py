@@ -10,29 +10,23 @@ import pytest
 
 from talos.errors import ContextAccessError
 from talos.models import Classification, ContentLabel, Purpose, TaskScope
-from talos.sentinel.authorizer import DisclosureAuthorizer
+from talos.sentinel.authorizer import DisclosureAuthorizer, DisclosureDeniedError
 from talos.sentinel.grants import GrantStore
 from talos.sentinel.policy import ReasonCode
 from talos.sentinel.roots import validate_roots
-from talos.vault.gateway import MAX_FILE_BYTES, MAX_ITEMS, ContextGateway, DisclosureDeniedError
+from talos.vault.gateway import MAX_FILE_BYTES, MAX_ITEMS, ContextGateway
 from tests.builders import CLOUD, CLOUD_2, LOCAL, NOW, REGISTRY, TELEGRAM, exact, label, standing
+from tests.dispatch_world import (
+    ALL_DOMAINS,
+    BUDGET,
+    CONTACTS,
+    DEADLINES,
+    MANIFEST,
+    UNLABELLED,
+    copy_fixtures,
+)
 from tests.fakes.recipient import FakeRecipient
 from tests.layout import Layout
-
-FIXTURES = Path(__file__).parent.parent / "fixtures" / "synthetic_vault"
-
-DEADLINES = "university/synthetic-deadlines.md"
-CONTACTS = "career/synthetic-contacts.md"
-BUDGET = "finance/synthetic-budget.md"
-UNLABELLED = "university/synthetic-unlabelled.md"
-
-MANIFEST: dict[str, ContentLabel] = {
-    DEADLINES: label(Classification.INTERNAL),
-    CONTACTS: label(Classification.CONFIDENTIAL, ("career",), ("contacts",)),
-    BUDGET: label(Classification.RESTRICTED, ("finance",), ("budget",)),
-    UNLABELLED: label(None),
-}
-ALL_DOMAINS = TaskScope(domains=frozenset({"university", "career", "finance"}))
 
 
 @dataclass
@@ -54,11 +48,6 @@ class World:
 
     def nothing_sent(self) -> bool:
         return all(not r.received for r in self.recipients.values())
-
-
-def copy_fixtures(vault: Path) -> None:
-    shutil.copytree(FIXTURES, vault, dirs_exist_ok=True)
-    vault.chmod(0o700)  # copytree copies the source directory mode
 
 
 def build(layout: Layout, manifest: dict[str, ContentLabel] = MANIFEST) -> World:

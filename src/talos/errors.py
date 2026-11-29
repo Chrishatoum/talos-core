@@ -19,3 +19,7 @@ class ContextAccessError(TalosError):
 
 class GrantError(TalosError):
     """A disclosure grant operation was rejected."""
+
+
+class DispatchError(TalosError):
+    """A dispatch request or provider wiring is invalid."""

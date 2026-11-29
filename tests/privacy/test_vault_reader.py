@@ -5,8 +5,8 @@ import pytest
 from talos.errors import ContextAccessError
 from talos.sentinel.roots import validate_roots
 from talos.vault.gateway import VaultReader
+from tests.dispatch_world import CONTACTS, DEADLINES, MANIFEST, copy_fixtures
 from tests.layout import Layout
-from tests.privacy.test_gateway import CONTACTS, DEADLINES, MANIFEST, copy_fixtures
 
 
 def reader(layout: Layout) -> VaultReader:
