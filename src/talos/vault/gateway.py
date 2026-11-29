@@ -31,50 +31,22 @@ class DisclosureDeniedError(TalosError):
         self.decision = decision
 
 
-class ContextGateway:
-    """``recipients`` is trusted wiring: it binds each destination id to its transport."""
+class VaultReader:
+    """Loads listed files as labelled, immutable items. Loading authorizes nothing."""
 
-    def __init__(
-        self,
-        roots: StorageRoots,
-        manifest: Mapping[str, ContentLabel],
-        authorizer: DisclosureAuthorizer,
-        recipients: Mapping[str, Recipient],
-    ) -> None:
+    def __init__(self, roots: StorageRoots, manifest: Mapping[str, ContentLabel]) -> None:
         _check_manifest(manifest)
         self._root = roots.vault
         info = roots.vault.lstat()
         self._root_identity = (info.st_dev, info.st_ino)
         self._manifest = dict(manifest)
-        self._authorizer = authorizer
-        self._recipients = dict(recipients)
 
-    def deliver(
-        self,
-        paths: Sequence[str],
-        *,
-        destination_id: str,
-        purpose: Purpose,
-        scope: TaskScope,
-    ) -> Decision:
-        """Read the listed files, authorize them for this destination, then send them."""
+    def load(self, paths: Sequence[str]) -> tuple[ContentItem, ...]:
         if not 0 < len(paths) <= MAX_ITEMS:
             raise ContextAccessError(f"number of items must be between 1 and {MAX_ITEMS}")
         if len(set(paths)) != len(paths):
             raise ContextAccessError("a file is listed more than once")
-        recipient = self._recipients.get(destination_id)
-        if recipient is None:
-            raise ContextAccessError("no recipient is wired for this destination")
-        items = tuple(self._read(path) for path in paths)
-        decision = self._authorizer.authorize(
-            DisclosureRequest(
-                items=items, destination_id=destination_id, purpose=purpose, scope=scope
-            )
-        )
-        if not decision.allowed:
-            raise DisclosureDeniedError(decision)
-        recipient.receive(items)
-        return decision
+        return tuple(self._read(path) for path in paths)
 
     def _read(self, path: str) -> ContentItem:
         label = self._manifest.get(path)
@@ -121,6 +93,44 @@ class ContextGateway:
         if len(content) > MAX_FILE_BYTES:
             raise ContextAccessError("file is too large")
         return content
+
+
+class ContextGateway:
+    """``recipients`` is trusted wiring: it binds each destination id to its transport."""
+
+    def __init__(
+        self,
+        roots: StorageRoots,
+        manifest: Mapping[str, ContentLabel],
+        authorizer: DisclosureAuthorizer,
+        recipients: Mapping[str, Recipient],
+    ) -> None:
+        self._vault = VaultReader(roots, manifest)
+        self._authorizer = authorizer
+        self._recipients = dict(recipients)
+
+    def deliver(
+        self,
+        paths: Sequence[str],
+        *,
+        destination_id: str,
+        purpose: Purpose,
+        scope: TaskScope,
+    ) -> Decision:
+        """Read the listed files, authorize them for this destination, then send them."""
+        recipient = self._recipients.get(destination_id)
+        if recipient is None:
+            raise ContextAccessError("no recipient is wired for this destination")
+        items = self._vault.load(paths)
+        decision = self._authorizer.authorize(
+            DisclosureRequest(
+                items=items, destination_id=destination_id, purpose=purpose, scope=scope
+            )
+        )
+        if not decision.allowed:
+            raise DisclosureDeniedError(decision)
+        recipient.receive(items)
+        return decision
 
 
 def _check_manifest(manifest: Mapping[str, ContentLabel]) -> None:
