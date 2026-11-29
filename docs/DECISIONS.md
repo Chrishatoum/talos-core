@@ -22,7 +22,7 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | D-013 | `.env.example` holds only `TALOS_CONFIG`; `.env` files are ignored by Git and not loaded. | Avoids inviting secrets into the checkout. |
 | D-014 | A single-use grant covers one item occurrence. Identical items each need their own grant, and the gateway refuses a repeated path. Refines D-007. | One approval must not hand over the approved bytes more than once. Rejected: one grant per transfer. |
 
-## Implementation choices made during Phase 0 (awaiting owner review)
+## Implementation choices made during Phase 0 (accepted with sign-off, 2026-11-29)
 
 | ID | Choice | Rationale |
 |---|---|---|

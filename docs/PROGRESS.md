@@ -6,10 +6,10 @@ Record for each milestone: changes, test commands/results, known limitations, se
 - Renamed project to TALOS and documented subsystem branding; no implementation changes.
 - 2026-11-28: Phase 0 plan approved by the owner (decisions D-001 to D-013).
 - 2026-11-28: review of `f7f2a8c` returned "pass with conditions"; owner approved D-014.
+- 2026-11-29: owner signed off Phase 0, authorized the merge into `main` and the start of Phase 1.
 
 ## Phase 0: Foundation
-**Status: review fixes committed on branch `phase-0` and passed a follow-up review; awaiting
-owner sign-off. Pushed to GitHub, not merged.**
+**Status: signed off by the owner on 2026-11-29 and merged into `main`.**
 
 ### Changes
 - uv project, lockfile, ruff, strict mypy, pytest.
@@ -108,4 +108,8 @@ Limitations are listed in THREAT_MODEL.md.
 | Open | Vault manifest file format; maximum lifetime for standing grants; CI. |
 
 ### Approval
-Owner review: **pending**. The review conditions are resolved according to the follow-up review. Phase 1: not started.
+Owner sign-off: **given 2026-11-29**, after the follow-up review reported the conditions resolved.
+Known gaps carried forward: Ubuntu untested; the "Before live data" requirements above.
+
+## Phase 1: Provider interface
+**Status: design in progress on branch `phase-1`. No code yet.**
