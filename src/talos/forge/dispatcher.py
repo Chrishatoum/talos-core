@@ -5,6 +5,7 @@ provider is called. These are checks inside the TALOS process, not isolation: tr
 could still call a provider directly.
 """
 
+import asyncio
 import math
 import time
 from collections.abc import Callable, Mapping
@@ -54,6 +55,7 @@ class _Outcome:
 
 
 _MALFORMED = _Outcome(ProviderStatus.MALFORMED_RESPONSE)
+_TIMEOUT = _Outcome(ProviderStatus.TIMEOUT)
 
 
 class DispatchRequest(StrictModel):
@@ -113,6 +115,9 @@ class Dispatcher:
             )
         context = self._gather(request)
         items = (request.instruction, *context)
+        deadline = self._clock() + request.timeout_seconds
+        # No suspension point from here to the provider call. A revocation from another
+        # thread can still miss this hand-off; it applies from the next check.
         decision = self._authorizer.authorize(
             DisclosureRequest(
                 items=items,
@@ -123,8 +128,17 @@ class Dispatcher:
         )
         if not decision.allowed:
             raise DisclosureDeniedError(decision)
+        remaining = deadline - self._clock()
+        if remaining <= 0:
+            # Too late to call. A grant spent above stays spent.
+            return DispatchResult(
+                status=ProviderStatus.TIMEOUT,
+                destination_id=destination.destination_id,
+                vendor=destination.vendor,
+                decision=decision,
+            )
         recorder = EventRecorder(request.max_output_bytes)
-        outcome = await _call(
+        outcome = await self._call(
             provider,
             ProviderRequest(
                 instruction=request.instruction,
@@ -133,6 +147,8 @@ class Dispatcher:
                 max_output_bytes=request.max_output_bytes,
             ),
             recorder,
+            deadline=deadline,
+            remaining=remaining,
         )
         events = recorder.finish()
         output = None
@@ -150,6 +166,37 @@ class Dispatcher:
             events=events,
             dropped_events=recorder.dropped,
         )
+
+    async def _call(
+        self,
+        provider: Provider,
+        request: ProviderRequest,
+        recorder: EventRecorder,
+        *,
+        deadline: float,
+        remaining: float,
+    ) -> _Outcome:
+        """Ask once. A reply or failure that arrives after the deadline is discarded."""
+        task = asyncio.current_task()
+        assert task is not None  # noqa: S101 - a coroutine always runs inside a task
+        cancellations = task.cancelling()
+        timer = asyncio.timeout(remaining)
+        outcome = _TIMEOUT
+        try:
+            async with timer:
+                outcome = await _ask(provider, request, recorder)
+        except TimeoutError:
+            pass  # raised by the timer; provider errors are already outcomes
+        except asyncio.CancelledError:
+            if task.cancelling():
+                raise
+            outcome = _Outcome(ProviderStatus.PROVIDER_ERROR)  # the provider's own
+        # A provider that swallows the caller's cancellation must not hide it.
+        if task.cancelling() > cancellations:
+            raise asyncio.CancelledError
+        if timer.expired() or self._clock() >= deadline:
+            return _TIMEOUT
+        return outcome
 
     def _gather(self, request: DispatchRequest) -> tuple[ContentItem, ...]:
         """Check the request and return its context. Nothing is authorized or spent here."""
@@ -176,8 +223,8 @@ class Dispatcher:
         return context
 
 
-async def _call(provider: Provider, request: ProviderRequest, recorder: EventRecorder) -> _Outcome:
-    """Ask once. A provider exception's message is never read, logged or chained."""
+async def _ask(provider: Provider, request: ProviderRequest, recorder: EventRecorder) -> _Outcome:
+    """Reduce one call to an outcome. Exception messages are never read, logged or chained."""
     try:
         reply = await provider.run(request, recorder.emit)
     except ProviderFailure as failure:
