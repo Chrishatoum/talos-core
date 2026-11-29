@@ -96,7 +96,6 @@ Limitations are listed in THREAT_MODEL.md.
 ### Deferred requirements
 | Needed by | Requirement |
 |---|---|
-| Phase 1 | Provider contract (async) and how it plugs into the gateway's recipient; vendor identity rules; no live calls. |
 | Before Phase 2 ends | OS isolation, separate users, filesystem and egress limits, handling of CLI credentials and ambient CLI config or connectors; demonstration on the target OS. |
 | Phase 3 | Persist grants (including spent and revoked ids) and policy decisions; retention periods. |
 | Phase 4 | Task state machine; how a goal's classification is declared, otherwise Telegram goals default to RESTRICTED and wait for a local processor. |
@@ -112,4 +111,50 @@ Owner sign-off: **given 2026-11-29**, after the follow-up review reported the co
 Known gaps carried forward: Ubuntu untested; the "Before live data" requirements above.
 
 ## Phase 1: Provider interface
-**Status: design in progress on branch `phase-1`. No code yet.**
+**Status: implemented on branch `phase-1`, awaiting owner review. Not merged, not pushed.**
+
+### Changes
+- `forge/`: provider contract, runtime validation, event recorder, dispatcher.
+- `vault/gateway.py`: now a reader only; delivery and recipients removed.
+- `DisclosureDeniedError` moved to Sentinel; `DispatchError` added.
+- Fake providers, shared contract suite, source boundary checks; Phase 0 gateway tests moved
+  to the dispatcher and reader.
+- `docs/PROVIDERS.md`, design and plan under `docs/design/`.
+
+### Test results (2026-11-29, macOS 26.5.2, fresh clone of `30ab0ce`, empty uv cache)
+| Command | Result |
+|---|---|
+| `uv sync --locked` | exit 0 |
+| `uv run --locked pytest` (Python 3.12.13) | 432 passed |
+| `uv run --locked ruff check .` | no findings |
+| `uv run --locked ruff format --check .` | 69 files formatted |
+| `uv run --locked mypy` | no issues in 52 source files |
+| `pytest` on Python 3.14 | 432 passed |
+
+The commit after this clone changes documentation only.
+
+### Acceptance criteria (PHASES.md)
+| Criterion | Result | Evidence |
+|---|---|---|
+| Same contract suite passes for fakes | Met | `tests/contract/test_provider_contract.py`; one factory, six scenarios |
+| No live provider calls | Met | No adapter or wired provider; `tests/privacy/test_boundaries.py`; no model requests during research |
+| Unavailable provider does not crash the service | Met | Contract suite, `test_dispatch.py`, `test_dispatch_outcomes.py` |
+
+### Security review
+Self-review only; **no independent review yet**. It found that a provider could lower draft and
+vault labels through shared objects; fixed with a regression test (I-013). No mutation check
+was run for this phase.
+
+### Known limitations and deferred issues
+- In-process checks only; see THREAT_MODEL.md. Nothing has run on Ubuntu.
+- Two short-deadline tests (10 ms and 50 ms) could fail on a very slow machine.
+- The 32-item limit is defined in both the vault reader and the dispatcher.
+- CLI research is partly from machine summaries; Antigravity CLI was not researched.
+
+### Blockers for Phase 2 real adapters
+Subscription use through automation is not clearly permitted for Claude Code or Codex, and
+Gemini CLI no longer serves consumer accounts (PROVIDERS.md). Owner decision needed. Phase 2
+work with fake subprocesses is not blocked.
+
+### Approval
+Owner review: **pending**. Phase 2: not started.

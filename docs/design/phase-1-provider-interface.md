@@ -1,7 +1,8 @@
 # Phase 1 design: provider interface
 
 Status: **approved by the owner on 2026-11-29, conditional on three clarifications
-(labels, diagnostics, deadline), now included.** Branch: `phase-1`.
+(labels, diagnostics, deadline), now included.** Implemented on branch `phase-1`, awaiting
+review; choices made while building are I-012 to I-016 in DECISIONS.md.
 
 SAFETY.md stays normative. This design adds no live provider call and loosens no rule.
 

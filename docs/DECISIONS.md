@@ -37,3 +37,21 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | I-009 | The configured code root must contain the running package. | Stops a configuration from naming a decoy checkout. |
 | I-010 | The configuration file must be owner-only and inside the config root. | Protects the file that declares the roots and registries. |
 | I-011 | Dependencies: Pydantic (runtime); pytest, ruff, mypy (development); hatchling (build). The secret scan and network guard use the standard library. | Minimal supply chain, pinned in `uv.lock`. |
+
+## Owner-approved, 2026-11-29 (Phase 1)
+
+| ID | Decision | Rationale |
+|---|---|---|
+| D-015 | `sentinel` decides; `vault` only reads; the dispatcher in `forge` is the one route to a provider. Supersedes D-012. | One check immediately before the call, covering every kind of content. Rejected: asynchronous vault delivery; approval envelopes. |
+| D-016 | A single-use grant is spent once the call is authorized, even if the deadline passes or the provider fails. Nothing is spent when no provider is wired or validation or policy denies. No availability check beforehand. Keeps I-004. | A later attempt needs a fresh check and, for confidential content, a new grant. |
+| D-017 | The owner chooses and changes sensitivity through a trusted interface once one exists. Provider output inherits the highest input sensitivity. | Neither a model nor a provider may lower a label. |
+
+## Implementation choices made during Phase 1 (awaiting owner review)
+
+| ID | Choice | Rationale |
+|---|---|---|
+| I-012 | An empty instruction is refused before authorization. | A call without a task would only spend approvals. |
+| I-013 | The draft's label is fixed before the call and providers receive copies of every item. | Shared objects let adapter code lower draft and vault labels. |
+| I-014 | A `CancelledError` a provider raises without a caller cancellation is `provider_error`. | A failing provider must not take the caller down. |
+| I-015 | Other non-`Exception` errors from a provider (for example `SystemExit`) propagate. | They are process signals. |
+| I-016 | Events beyond the limit of 100 are counted with invalid ones in `dropped_events`. | One simple counter. |

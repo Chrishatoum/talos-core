@@ -5,7 +5,9 @@
 A single-user, self-hosted assistant for study, personal knowledge, scheduling, writing and ordinary software development. Submit goals via Telegram; execute bounded tasks through interchangeable official AI CLIs; independently verify outputs; require human review for consequential decisions and authorization for external actions.
 
 ## Development setup
-Phase 0 provides privacy foundations only: no providers, scheduler, persistence or Telegram.
+Phases 0 and 1 provide privacy foundations and a provider contract tested with fakes. There are
+no real provider adapters, scheduler, persistence or Telegram. See
+[docs/PROVIDERS.md](docs/PROVIDERS.md) for CLI findings, including open terms questions.
 
 Requires Git, Python 3.12+ and [uv](https://docs.astral.sh/uv/). The first sync downloads dependencies.
 
@@ -35,7 +37,7 @@ Paths must not pass through symlinks. This checks the layout only; it does not i
 
 ## Start here
 1. Read CLAUDE.md and docs/ARCHITECTURE.md.
-2. Implement Phase 0 in docs/PHASES.md, then proceed sequentially.
+2. Check docs/PROGRESS.md for the current phase; follow docs/PHASES.md sequentially.
 3. Use docs/WORKFLOW.md as the behavioral contract and docs/SAFETY.md as the permissions contract.
 4. Do not advance a phase until its acceptance criteria pass and the user has reviewed the milestone.
 
