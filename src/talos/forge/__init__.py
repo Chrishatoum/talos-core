@@ -1,1 +1,1 @@
-"""Talos Forge: provider adapters and isolated execution. Not implemented (Phases 1-2)."""
+"""Talos Forge: the provider contract and the dispatcher. No real adapters yet."""

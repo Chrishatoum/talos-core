@@ -8,7 +8,12 @@ from typing import Any
 import pytest
 
 from talos.errors import ContextAccessError, DispatchError
-from talos.forge.contract import ProviderStatus
+from talos.forge.contract import (
+    EventSink,
+    ProviderReply,
+    ProviderRequest,
+    ProviderStatus,
+)
 from talos.forge.dispatcher import (
     MAX_INPUT_BYTES,
     MAX_OUTPUT_BYTES,
@@ -19,7 +24,7 @@ from talos.models import Classification, Purpose, TaskScope, derive_label
 from talos.sentinel.authorizer import DisclosureDeniedError
 from talos.sentinel.grants import GrantStore
 from talos.sentinel.policy import ReasonCode
-from tests.builders import CLOUD, CLOUD_2, LOCAL, TELEGRAM, exact, item, standing
+from tests.builders import CLOUD, CLOUD_2, LOCAL, TELEGRAM, exact, item, label, standing
 from tests.dispatch_world import (
     BUDGET,
     CONTACTS,
@@ -308,3 +313,27 @@ def test_denials_do_not_log_or_report_content(
     )
     assert "Monthly" not in everything
     assert "synthetic-budget" not in everything
+
+
+def test_provider_cannot_lower_any_label(layout: Layout) -> None:
+    """A provider holds copies: tampering reaches neither the draft nor the vault."""
+
+    async def tamper(request: ProviderRequest, emit: EventSink) -> object:
+        for received in (request.instruction, *request.context):
+            object.__setattr__(received.label, "classification", Classification.PUBLIC)
+            object.__setattr__(received, "label", label(Classification.PUBLIC))
+        return ProviderReply("synthetic draft")
+
+    world = build(layout, tamper)
+    instruction = item(Classification.CONFIDENTIAL, b"i")
+    result = send(
+        world,
+        destination_id=LOCAL.destination_id,
+        instruction=instruction,
+        vault_paths=(BUDGET,),
+    )
+    assert result.output is not None
+    assert result.output.label.classification is Classification.RESTRICTED
+    assert instruction.label.classification is Classification.CONFIDENTIAL
+    with pytest.raises(DisclosureDeniedError):
+        send(world, vault_paths=(BUDGET,))

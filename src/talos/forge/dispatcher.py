@@ -137,12 +137,15 @@ class Dispatcher:
                 vendor=destination.vendor,
                 decision=decision,
             )
+        # The draft's label is fixed before the call, and the provider receives copies,
+        # so nothing it does to them can lower a label.
+        output_label = derive_label([item.label for item in items])
         recorder = EventRecorder(request.max_output_bytes)
         outcome = await self._call(
             provider,
             ProviderRequest(
-                instruction=request.instruction,
-                context=context,
+                instruction=request.instruction.model_copy(deep=True),
+                context=tuple(item.model_copy(deep=True) for item in context),
                 purpose=request.purpose,
                 max_output_bytes=request.max_output_bytes,
             ),
@@ -153,8 +156,7 @@ class Dispatcher:
         events = recorder.finish()
         output = None
         if outcome.content is not None:
-            label = derive_label([item.label for item in items])
-            output = ContentItem(label=label, content=outcome.content)
+            output = ContentItem(label=output_label, content=outcome.content)
         return DispatchResult(
             status=outcome.status,
             destination_id=destination.destination_id,
