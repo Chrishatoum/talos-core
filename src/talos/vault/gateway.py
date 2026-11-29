@@ -1,7 +1,7 @@
-"""The only code path that reads vault content and hands it to a recipient.
+"""The only code path that reads vault content.
 
-Files are read into trusted process memory so that Sentinel can judge the exact bytes.
-The same immutable bytes are delivered only if the whole request is allowed.
+Files are read into trusted process memory as immutable items. Loading authorizes
+nothing: the dispatcher has Sentinel judge the exact bytes before they reach a provider.
 """
 
 import os
@@ -9,20 +9,13 @@ import stat
 import unicodedata
 from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
-from typing import Protocol
 
 from talos.errors import ContextAccessError
-from talos.models import ContentItem, ContentLabel, DisclosureRequest, Purpose, TaskScope
-from talos.sentinel.authorizer import DisclosureAuthorizer, DisclosureDeniedError
-from talos.sentinel.policy import Decision
+from talos.models import ContentItem, ContentLabel
 from talos.sentinel.roots import StorageRoots
 
 MAX_FILE_BYTES = 1024 * 1024
 MAX_ITEMS = 32
-
-
-class Recipient(Protocol):
-    def receive(self, items: tuple[ContentItem, ...]) -> None: ...
 
 
 class VaultReader:
@@ -87,44 +80,6 @@ class VaultReader:
         if len(content) > MAX_FILE_BYTES:
             raise ContextAccessError("file is too large")
         return content
-
-
-class ContextGateway:
-    """``recipients`` is trusted wiring: it binds each destination id to its transport."""
-
-    def __init__(
-        self,
-        roots: StorageRoots,
-        manifest: Mapping[str, ContentLabel],
-        authorizer: DisclosureAuthorizer,
-        recipients: Mapping[str, Recipient],
-    ) -> None:
-        self._vault = VaultReader(roots, manifest)
-        self._authorizer = authorizer
-        self._recipients = dict(recipients)
-
-    def deliver(
-        self,
-        paths: Sequence[str],
-        *,
-        destination_id: str,
-        purpose: Purpose,
-        scope: TaskScope,
-    ) -> Decision:
-        """Read the listed files, authorize them for this destination, then send them."""
-        recipient = self._recipients.get(destination_id)
-        if recipient is None:
-            raise ContextAccessError("no recipient is wired for this destination")
-        items = self._vault.load(paths)
-        decision = self._authorizer.authorize(
-            DisclosureRequest(
-                items=items, destination_id=destination_id, purpose=purpose, scope=scope
-            )
-        )
-        if not decision.allowed:
-            raise DisclosureDeniedError(decision)
-        recipient.receive(items)
-        return decision
 
 
 def _check_manifest(manifest: Mapping[str, ContentLabel]) -> None:
