@@ -136,7 +136,8 @@ as in Phase 0.
 ### Events
 `started` and `finished` are recorded by the dispatcher only. A provider may emit `output`
 progress carrying a byte count. Events never carry text. At most 100 are kept per call;
-extra ones are dropped, and events emitted after the call ends are ignored. Timestamps and
+extra ones are dropped, and events emitted after the call ends, including by caller
+cancellation, are ignored. Timestamps and
 storage come in Phase 3.
 
 ## Dispatch order
@@ -148,9 +149,11 @@ storage come in Phase 3.
 5. Start the deadline.
 6. Authorize the instruction and all context together. If denied, raise. Nothing is sent
    and nothing is spent.
-7. If the deadline has already passed, return `timeout` without calling the provider. A
-   grant spent in step 6 stays spent.
-8. Call the provider immediately, with no `await` between authorization and the call.
+7. Prepare the output label, the provider's copies and the event record. Then read the
+   clock: if the deadline has passed, return `timeout` without calling the provider. A grant
+   spent in step 6 stays spent.
+8. Call the provider immediately, with a timer for the time left at that reading and no
+   `await` between authorization and the call.
 9. Turn the outcome into a result.
 
 Steps 2 to 4 raise an explicit error and spend no grant. Cancellation by the caller

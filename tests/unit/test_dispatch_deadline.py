@@ -2,17 +2,23 @@
 
 import asyncio
 import contextlib
+from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 
 import pytest
 
+from talos.forge import dispatcher
 from talos.forge.contract import (
+    EventKind,
     EventSink,
+    ProviderEvent,
     ProviderFailure,
     ProviderReply,
     ProviderRequest,
     ProviderStatus,
 )
+from talos.forge.events import EventRecorder
 from talos.models import Classification
 from talos.sentinel.authorizer import DisclosureDeniedError
 from tests.builders import NOW, exact, item, standing
@@ -38,6 +44,92 @@ def test_deadline_passing_during_authorization_prevents_the_call(layout: Layout)
     assert not world.provider.calls
     assert world.store.usable() == ()
     assert result.events == ()
+
+
+def _spend_time_during(
+    monkeypatch: pytest.MonkeyPatch, step: str, clock: FakeClock, seconds: float
+) -> None:
+    """Make one preparation step between authorization and the call take ``seconds``."""
+    original: Callable[..., Any] = getattr(dispatcher, step)
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        clock.advance(seconds)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(dispatcher, step, slow)
+
+
+PREPARATION = ["derive_label", "ProviderRequest", "EventRecorder"]
+
+
+@pytest.mark.parametrize("step", PREPARATION)
+def test_deadline_passing_during_preparation_prevents_the_call(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    clock = FakeClock()
+    world = build(layout, clock=clock)
+    content = item(Classification.CONFIDENTIAL)
+    world.store.add(exact(content.digest))
+    _spend_time_during(monkeypatch, step, clock, 10)  # exactly at the deadline
+    result = send(world, context=(content,), timeout_seconds=10.0)
+    assert not world.provider.calls
+    assert result.status is ProviderStatus.TIMEOUT
+    assert result.decision is not None
+    assert result.decision.consumed_grant_ids == ("e1",)
+    assert world.store.usable() == ()
+    assert result.output is None
+    assert result.events == ()
+
+
+@pytest.mark.parametrize("step", PREPARATION)
+def test_timer_covers_only_the_time_left_after_preparation(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    clock = FakeClock()
+    world = build(layout, hanging(), clock=clock)
+    _spend_time_during(monkeypatch, step, clock, 599.99)
+
+    async def scenario() -> ProviderStatus:
+        request = make_request(timeout_seconds=600.0)
+        # The guard fails the test if the timer was armed with the earlier time reading.
+        result = await asyncio.wait_for(world.dispatcher.dispatch(request), 5)
+        return result.status
+
+    assert asyncio.run(scenario()) is ProviderStatus.TIMEOUT
+    assert world.provider.cancelled
+
+
+@pytest.mark.parametrize("swallow", [False, True])
+def test_events_after_caller_cancellation_are_ignored(layout: Layout, swallow: bool) -> None:
+    started = asyncio.Event()
+    sinks: list[EventSink] = []
+
+    async def behaviour(request: ProviderRequest, emit: EventSink) -> object:
+        sinks.append(emit)
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            if not swallow:
+                raise
+        return ProviderReply("ignored")
+
+    world = build(layout, behaviour)
+
+    async def scenario() -> None:
+        task = asyncio.create_task(world.dispatcher.dispatch(make_request()))
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    recorder = getattr(sinks[0], "__self__", None)
+    assert isinstance(recorder, EventRecorder)
+    sinks[0](ProviderEvent(EventKind.OUTPUT, output_bytes=1))
+    sinks[0](ProviderEvent(EventKind.STARTED))  # invalid, so an open recorder counts it
+    assert recorder.dropped == 0
+    assert [event.kind for event in recorder.finish()] == [EventKind.STARTED, EventKind.FINISHED]
 
 
 def test_hanging_provider_is_cancelled(layout: Layout) -> None:

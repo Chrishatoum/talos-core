@@ -128,8 +128,21 @@ class Dispatcher:
         )
         if not decision.allowed:
             raise DisclosureDeniedError(decision)
-        remaining = deadline - self._clock()
-        if remaining <= 0:
+        # The draft's label is fixed before the call, and the provider receives copies,
+        # so nothing it does to them can lower a label.
+        output_label = derive_label([item.label for item in items])
+        recorder = EventRecorder(request.max_output_bytes)
+        provider_request = ProviderRequest(
+            instruction=request.instruction.model_copy(deep=True),
+            context=tuple(item.model_copy(deep=True) for item in context),
+            purpose=request.purpose,
+            max_output_bytes=request.max_output_bytes,
+        )
+        try:
+            outcome = await self._call(provider, provider_request, recorder, deadline)
+        finally:
+            events = recorder.finish()  # also when cancellation propagates
+        if outcome is None:
             # Too late to call. A grant spent above stays spent.
             return DispatchResult(
                 status=ProviderStatus.TIMEOUT,
@@ -137,23 +150,6 @@ class Dispatcher:
                 vendor=destination.vendor,
                 decision=decision,
             )
-        # The draft's label is fixed before the call, and the provider receives copies,
-        # so nothing it does to them can lower a label.
-        output_label = derive_label([item.label for item in items])
-        recorder = EventRecorder(request.max_output_bytes)
-        outcome = await self._call(
-            provider,
-            ProviderRequest(
-                instruction=request.instruction.model_copy(deep=True),
-                context=tuple(item.model_copy(deep=True) for item in context),
-                purpose=request.purpose,
-                max_output_bytes=request.max_output_bytes,
-            ),
-            recorder,
-            deadline=deadline,
-            remaining=remaining,
-        )
-        events = recorder.finish()
         output = None
         if outcome.content is not None:
             output = ContentItem(label=output_label, content=outcome.content)
@@ -174,16 +170,21 @@ class Dispatcher:
         provider: Provider,
         request: ProviderRequest,
         recorder: EventRecorder,
-        *,
         deadline: float,
-        remaining: float,
-    ) -> _Outcome:
-        """Ask once. A reply or failure that arrives after the deadline is discarded."""
+    ) -> _Outcome | None:
+        """Ask once, or return None without asking if the deadline has passed.
+
+        A reply or failure that arrives after the deadline is discarded.
+        """
         task = asyncio.current_task()
         assert task is not None  # noqa: S101 - a coroutine always runs inside a task
         cancellations = task.cancelling()
-        timer = asyncio.timeout(remaining)
         outcome = _TIMEOUT
+        # Read the clock last: all preparation is done, and only the timer precedes the call.
+        remaining = deadline - self._clock()
+        if remaining <= 0:
+            return None
+        timer = asyncio.timeout(remaining)
         try:
             async with timer:
                 outcome = await _ask(provider, request, recorder)
