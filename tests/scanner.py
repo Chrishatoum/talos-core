@@ -53,7 +53,7 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     git = shutil.which("git")
     if git is None:
         raise RuntimeError("git is required for the repository hygiene tests")
-    return subprocess.run([git, "-C", str(root), *args], capture_output=True, check=False)  # noqa: S603
+    return subprocess.run([git, "-C", str(root), *args], capture_output=True, check=False)
 
 
 def candidate_files(root: Path) -> list[Path]:
