@@ -20,6 +20,8 @@ class ProviderStatus(StrEnum):
     AUTH_ERROR = "auth_error"
     UNAVAILABLE = "unavailable"
     PROVIDER_ERROR = "provider_error"
+    BUSY = "busy"
+    """No capacity. Only the dispatcher reports it, before reading or spending anything."""
 
 
 class EventKind(StrEnum):

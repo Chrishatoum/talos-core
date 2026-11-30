@@ -23,3 +23,11 @@ class GrantError(TalosError):
 
 class DispatchError(TalosError):
     """A dispatch request or provider wiring is invalid."""
+
+
+class ProtocolError(TalosError):
+    """A message between the executor and the supervisor is invalid."""
+
+
+class LedgerError(TalosError):
+    """A run record could not be read, written or released."""

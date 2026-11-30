@@ -15,6 +15,7 @@ from talos.forge.contract import (
 
 MAX_TOKENS = 10**12
 MAX_RETRY_AFTER_SECONDS = 7 * 24 * 60 * 60
+_NOT_REPORTABLE = (ProviderStatus.SUCCESS, ProviderStatus.BUSY)
 
 
 def check_reply(reply: object, max_output_bytes: int) -> tuple[bytes, Usage | None] | None:
@@ -40,7 +41,7 @@ def check_failure(
         if type(failure) is not ProviderFailure:
             return None
         status = failure.status
-        if type(status) is not ProviderStatus or status is ProviderStatus.SUCCESS:
+        if type(status) is not ProviderStatus or status in _NOT_REPORTABLE:
             return None
         retry = failure.retry_after_seconds
         if retry is not None and not (

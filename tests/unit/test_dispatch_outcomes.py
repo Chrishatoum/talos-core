@@ -64,7 +64,15 @@ def test_valid_usage_is_reported_and_missing_counts_stay_unknown(layout: Layout)
     assert result.usage is not reply.usage
 
 
-@pytest.mark.parametrize("status", [s for s in ProviderStatus if s is not ProviderStatus.SUCCESS])
+def test_provider_cannot_report_busy(layout: Layout) -> None:
+    result = send(build(layout, raising(ProviderFailure(ProviderStatus.BUSY))))
+    assert result.status is ProviderStatus.MALFORMED_RESPONSE
+
+
+NOT_REPORTABLE = (ProviderStatus.SUCCESS, ProviderStatus.BUSY)
+
+
+@pytest.mark.parametrize("status", [s for s in ProviderStatus if s not in NOT_REPORTABLE])
 def test_reported_failures_keep_their_status(layout: Layout, status: ProviderStatus) -> None:
     result = send(build(layout, raising(ProviderFailure(status))))
     assert result.status is status
