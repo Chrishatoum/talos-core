@@ -14,7 +14,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from talos.errors import LedgerError, ProtocolError
+from talos.errors import DispatchError, LedgerError, ProtocolError
 from talos.forge.capacity import CapacityLimiter
 from talos.forge.command import CommandSpec, Timing
 from talos.forge.ledger import RunLedger, RunPhase, RunRecord
@@ -128,6 +128,8 @@ class Executor:
         timing: Timing = DEFAULT_TIMING,
         supervisor_command: tuple[str, ...] = DEFAULT_SUPERVISOR_COMMAND,
     ) -> None:
+        if capacity.ledger is not ledger:
+            raise DispatchError("the capacity limiter must hold the runs of this ledger")
         self._ledger = ledger
         self._capacity = capacity
         self._timing = timing

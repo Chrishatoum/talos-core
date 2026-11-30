@@ -38,10 +38,16 @@ class CapacityLimiter:
             raise ValueError("capacity limits must be positive")
         self._total = total
         self._per_destination = per_destination
+        self._ledger = ledger
         self._live: Counter[str] = Counter()
         records = ledger.records() if ledger else ()
         self._held = {record.run_id: record.destination_id for record in records}
         self._hold_everything = ledger.unreadable if ledger else False
+
+    @property
+    def ledger(self) -> RunLedger | None:
+        """The records whose runs this limiter holds."""
+        return self._ledger
 
     def try_reserve(self, destination_id: str) -> Slot | None:
         """Reserve now or not at all."""

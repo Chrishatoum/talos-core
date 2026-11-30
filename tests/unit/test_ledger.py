@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import stat
 from collections.abc import Iterator
 from pathlib import Path
@@ -106,19 +107,18 @@ def test_confirm_does_not_follow_links(ledger: RunLedger, tmp_path: Path) -> Non
 
 
 def test_confirm_keeps_the_record_if_the_workdir_cannot_be_removed(
-    ledger: RunLedger, state: Path
+    ledger: RunLedger, state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     record = ledger.create(DESTINATION)
-    locked = ledger.workdir(record.run_id) / "locked"
-    locked.mkdir()
-    (locked / "file").write_text("synthetic")
-    locked.chmod(0o500)
-    try:
-        with pytest.raises(LedgerError):
-            ledger.confirm(record.run_id)
-        assert record_file(state, record).exists()
-    finally:
-        locked.chmod(0o700)
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(shutil, "rmtree", refuse)
+    with pytest.raises(LedgerError):
+        ledger.confirm(record.run_id)
+    assert record_file(state, record).exists()
+    assert ledger.records() == (record,)
 
 
 def test_records_survive_reopening(state: Path) -> None:
@@ -272,3 +272,69 @@ def test_release_refuses_a_group_that_cannot_be_probed(ledger: RunLedger) -> Non
 def test_release_refuses_a_malformed_or_unknown_run_id(ledger: RunLedger, run_id: str) -> None:
     with pytest.raises(LedgerError):
         ledger.release(run_id)
+
+
+@pytest.mark.parametrize("mode_bits", [0o500, 0o000])
+def test_confirm_removes_directories_the_program_made_unwritable(
+    ledger: RunLedger, mode_bits: int
+) -> None:
+    record = ledger.create(DESTINATION)
+    outer = ledger.workdir(record.run_id) / "cache"
+    inner = outer / "module"
+    inner.mkdir(parents=True)
+    (inner / "file").write_text("synthetic")
+    inner.chmod(mode_bits)
+    outer.chmod(mode_bits)
+    ledger.workdir(record.run_id).chmod(0o500)
+    ledger.confirm(record.run_id)
+    assert ledger.records() == ()
+    assert not ledger.workdir(record.run_id).exists()
+
+
+def test_restoring_access_does_not_follow_links(ledger: RunLedger, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    outside.chmod(0o500)
+    record = ledger.create(DESTINATION)
+    locked = ledger.workdir(record.run_id) / "locked"
+    locked.mkdir()
+    (locked / "link").symlink_to(outside)
+    locked.chmod(0o500)
+    try:
+        ledger.confirm(record.run_id)
+        assert mode(outside) == 0o500
+    finally:
+        outside.chmod(0o700)
+
+
+@pytest.mark.parametrize("kind", ["link", "file"])
+def test_confirm_removes_a_replaced_workdir(ledger: RunLedger, tmp_path: Path, kind: str) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept").write_text("synthetic")
+    record = ledger.create(DESTINATION)
+    workdir = ledger.workdir(record.run_id)
+    workdir.rmdir()
+    if kind == "link":
+        workdir.symlink_to(outside)
+    else:
+        workdir.write_text("synthetic")
+    ledger.confirm(record.run_id)
+    assert ledger.records() == ()
+    assert not workdir.is_symlink() and not workdir.exists()
+    assert (outside / "kept").read_text() == "synthetic"
+
+
+def test_a_release_that_cannot_remove_the_run_is_not_logged(
+    ledger: RunLedger, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = released(ledger, ledger.create(DESTINATION))
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(shutil, "rmtree", refuse)
+    with pytest.raises(LedgerError, match="still held"):
+        ledger.release(record.run_id, probe=lambda pgid: GroupState.GONE)
+    assert ledger.records() == (record,)
+    assert not (state / "runs" / "released.log").exists()

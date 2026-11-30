@@ -38,3 +38,7 @@ no release path signals a process. Phase 2 runs only fake programs.
    `runs` directory under the state root.
 
 A check that a group is gone says nothing about a process that left the group.
+
+If a release fails because the working directory cannot be removed (for example a file locked
+with `chflags uchg`), the run stays held and nothing is logged. With TALOS stopped, inspect
+`work/<run id>` under the state root, make it removable, and run the release again.

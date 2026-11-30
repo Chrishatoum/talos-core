@@ -11,10 +11,10 @@ from typing import Any
 
 import pytest
 
-from talos.errors import LedgerError
+from talos.errors import DispatchError, LedgerError
 from talos.forge.capacity import CapacityLimiter
 from talos.forge.command import Timing
-from talos.forge.executor import Execution
+from talos.forge.executor import Execution, Executor
 from talos.forge.ledger import RunLedger, RunPhase
 from tests.execution_world import DESTINATION, ExecutionWorld, appeared, recording_signals
 from tests.process_world import alive, recorded, remove, until
@@ -179,3 +179,19 @@ def test_restart_sends_no_signal(tmp_path: Path) -> None:
         assert limiter.is_held(DESTINATION)
         second.close()
     assert calls == []
+
+
+@pytest.mark.parametrize("own_ledger", [False, True])
+def test_executor_refuses_a_limiter_that_ignores_its_records(
+    tmp_path: Path, execution: ExecutionWorld, own_ledger: bool
+) -> None:
+    """Such a limiter would silently drop the holds left by earlier runs."""
+    other_state = tmp_path.resolve() / "other-state"
+    other_state.mkdir(mode=0o700)
+    other = RunLedger.open(other_state) if own_ledger else None
+    try:
+        with pytest.raises(DispatchError):
+            Executor(execution.ledger, CapacityLimiter(other))
+    finally:
+        if other is not None:
+            other.close()

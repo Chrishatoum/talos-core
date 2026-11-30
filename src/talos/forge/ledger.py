@@ -65,6 +65,36 @@ def _sync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
+def _restore_owner_access(directory: Path) -> None:
+    """Give the owner access to every real directory below, without following links."""
+    pending = [directory]
+    while pending:
+        current = pending.pop()
+        info = current.lstat()
+        if not stat.S_ISDIR(info.st_mode):
+            continue
+        mode = stat.S_IMODE(info.st_mode) | stat.S_IRWXU
+        current.chmod(mode, follow_symlinks=os.chmod not in os.supports_follow_symlinks)
+        pending.extend(current.iterdir())
+
+
+def _remove_tree(path: Path) -> None:
+    """Remove whatever a program left at ``path``. Links are removed, never followed."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(info.st_mode):
+        path.unlink()
+        return
+    try:
+        shutil.rmtree(path)
+    except PermissionError:
+        # A program may leave directories it made unwritable, as some build caches do.
+        _restore_owner_access(path)
+        shutil.rmtree(path)
+
+
 def _write_all(descriptor: int, data: bytes) -> None:
     while data:
         data = data[os.write(descriptor, data) :]
@@ -181,15 +211,24 @@ class RunLedger:
 
     def confirm(self, run_id: str) -> None:
         """Remove the working directory and then the record. Call only with evidence."""
+        self._remove_workdir(run_id)
+        self._remove_record(run_id)
+
+    def _remove_workdir(self, run_id: str) -> None:
         self._require_open()
-        workdir = self.workdir(run_id)
         try:
-            with contextlib.suppress(FileNotFoundError):
-                shutil.rmtree(workdir)  # does not follow links
+            _remove_tree(self.workdir(run_id))
+        except OSError:
+            raise LedgerError(
+                "the working directory could not be removed, so the run is still held"
+            ) from None
+
+    def _remove_record(self, run_id: str) -> None:
+        try:
             (self._runs / f"{run_id}.json").unlink(missing_ok=True)
             _sync_directory(self._runs)
         except OSError:
-            raise LedgerError("a run could not be removed") from None
+            raise LedgerError("a run record could not be removed") from None
         self._records.pop(run_id, None)
 
     def release(
@@ -214,8 +253,10 @@ class RunLedger:
             if state is not GroupState.GONE:
                 raise LedgerError(f"{held}: process group {pgid} is {state.value}")
             probed.append((pgid, state))
+        # Logged only once the files are gone, so the log never claims a refused release.
+        self._remove_workdir(run_id)
         self._log(record, probed)
-        self.confirm(run_id)
+        self._remove_record(run_id)
         return tuple(probed)
 
     def _log(self, record: RunRecord, probed: list[tuple[int, GroupState]]) -> None:
