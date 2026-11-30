@@ -4,8 +4,11 @@ They catch mistakes in review. They do not stop trusted code from doing anything
 """
 
 import ast
-from collections.abc import Iterator
+import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
+
+import pytest
 
 from talos.vault import gateway
 
@@ -60,3 +63,141 @@ def test_only_the_dispatcher_calls_run() -> None:
 def test_vault_cannot_deliver() -> None:
     assert not hasattr(gateway, "ContextGateway")
     assert not hasattr(gateway, "Recipient")
+
+
+# Process boundaries. Each rule returns the names of offending files, and each is also run
+# against a deliberate violation so that a rule that stops matching is noticed.
+
+Sources = list[tuple[str, ast.Module]]
+STANDARD_LIBRARY_ONLY = {
+    "supervisor.py",
+    "launcher.py",
+    "protocol.py",
+    "processes.py",
+    "watch.py",
+}
+OWN_MODULES = {
+    "talos.errors",
+    "talos.forge.processes",
+    "talos.forge.protocol",
+    "talos.forge.watch",
+}
+
+
+def imports(tree: ast.Module) -> Iterator[str]:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            yield node.module
+
+
+def names(tree: ast.Module) -> Iterator[str]:
+    """Every attribute, bare name and imported name used in a module."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            yield node.attr
+        elif isinstance(node, ast.Name):
+            yield node.id
+        elif isinstance(node, ast.ImportFrom):
+            yield from (alias.name for alias in node.names)
+
+
+def using(sources: Sources, wanted: Callable[[str], bool], allowed: set[str]) -> set[str]:
+    return {name for name, tree in sources if name not in allowed and any(map(wanted, names(tree)))}
+
+
+def subprocess_importers(sources: Sources) -> set[str]:
+    allowed = {"supervisor.py", "executor.py"}
+    return {n for n, t in sources if n not in allowed and "subprocess" in imports(t)}
+
+
+PROCESS_STARTERS = {"fork", "forkpty", "popen", "posix_spawn", "posix_spawnp", "system"}
+
+
+def program_replacers(sources: Sources) -> set[str]:
+    def starts(name: str) -> bool:
+        return name in PROCESS_STARTERS or name.startswith(
+            ("execl", "execv", "spawnl", "spawnv", "create_subprocess")
+        )
+
+    # Only the launcher may replace itself, and only with ``execve``.
+    return using(sources, lambda n: starts(n) and n != "execve", set()) | using(
+        sources, lambda n: n == "execve", {"launcher.py"}
+    )
+
+
+def group_signallers(sources: Sources) -> set[str]:
+    return using(sources, lambda n: n == "killpg", {"processes.py"}) | using(
+        sources, lambda n: n == "signal_group", {"processes.py", "supervisor.py"}
+    )
+
+
+def process_signallers(sources: Sources) -> set[str]:
+    banned = {"kill", "pidfd_send_signal", "raise_signal", "send_signal", "terminate"}
+    return using(sources, banned.__contains__, set())
+
+
+def shell_users(sources: Sources) -> set[str]:
+    return {
+        name
+        for name, tree in sources
+        for node in ast.walk(tree)
+        if isinstance(node, ast.keyword) and node.arg == "shell"
+    }
+
+
+def specification_declarers(sources: Sources) -> set[str]:
+    return {
+        name
+        for name, tree in sources
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "attr", getattr(node.func, "id", "")) == "CommandSpec"
+    }
+
+
+def third_party_in_standalone(sources: Sources) -> set[str]:
+    return {
+        name
+        for name, tree in sources
+        if name in STANDARD_LIBRARY_ONLY
+        for module in imports(tree)
+        if module not in OWN_MODULES and module.split(".")[0] not in sys.stdlib_module_names
+    }
+
+
+Rule = Callable[[Sources], set[str]]
+VIOLATIONS: list[tuple[Rule, str, str]] = [
+    (subprocess_importers, "ledger.py", "import subprocess"),
+    (program_replacers, "ledger.py", "import os\nos.execv('/x', [])"),
+    (program_replacers, "executor.py", "import os\nos.execve('/x', [], {})"),
+    (program_replacers, "supervisor.py", "import os\nos.fork()"),
+    (program_replacers, "executor.py", "asyncio.create_subprocess_exec('x')"),
+    (program_replacers, "ledger.py", "import os\nos.system('x')"),
+    (group_signallers, "executor.py", "import os\nos.killpg(5, 9)"),
+    (group_signallers, "executor.py", "from talos.forge.processes import signal_group"),
+    (process_signallers, "executor.py", "process.kill()"),
+    (process_signallers, "executor.py", "process.terminate()"),
+    (process_signallers, "supervisor.py", "import os\nos.kill(5, 9)"),
+    (shell_users, "executor.py", "subprocess.Popen('x', shell=True)"),
+    (specification_declarers, "service.py", "CommandSpec(destination_id='a')"),
+    (third_party_in_standalone, "launcher.py", "import pydantic"),
+    (third_party_in_standalone, "supervisor.py", "from talos.forge.ledger import RunLedger"),
+]
+RULES: list[Rule] = list(dict.fromkeys(rule for rule, _, _ in VIOLATIONS))
+
+
+@pytest.mark.parametrize("rule", RULES, ids=lambda rule: rule.__name__)
+def test_application_respects_process_boundaries(rule: Rule) -> None:
+    sources = [(path.name, tree) for path, tree in trees(SRC)]
+    assert rule(sources) == set()
+
+
+@pytest.mark.parametrize(
+    ("rule", "name", "source"),
+    VIOLATIONS,
+    ids=[f"{rule.__name__}-{name}-{i}" for i, (rule, name, _) in enumerate(VIOLATIONS)],
+)
+def test_boundary_rule_detects_a_violation(rule: Rule, name: str, source: str) -> None:
+    assert rule([(name, ast.parse(source))]) == {name}
