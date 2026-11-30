@@ -66,3 +66,14 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | D-021 | Phase 2 is developed on macOS. Ubuntu remains unverified. | No target host is available yet. |
 | D-022 | TALOS sends no signal after supervisor loss or an invalid report; it closes the control pipe and holds the run. Only the supervisor signals, and only its own group while the leader is uncollected. | A recorded group id may belong to an unrelated process, and a probe cannot prove otherwise. |
 | D-023 | The launcher gate, the on-disk run ledger, release without an override, and owner release after any TALOS crash are accepted. | Reviewed with the plan. |
+
+## Implementation choices made during Phase 2 (awaiting owner review)
+
+| ID | Choice | Rationale |
+|---|---|---|
+| I-017 | The executor starts the supervisor with `subprocess.Popen` and collects it by polling; leftover supervisors stay referenced. | Closing an asyncio transport kills a running child, against D-022. |
+| I-018 | Pipes are non-blocking descriptors watched on the event loop. | They can always be closed, and a fast writer cannot starve the loop. |
+| I-019 | The supervisor treats `SIGINT` and `SIGHUP` like `SIGTERM`, and signals nothing after collecting the leader, even on an internal failure. | Cleanup on any ordinary stop; never signal a reusable id. |
+| I-020 | An unconfirmed run is `provider_error` even if the program succeeded, and its output is discarded. A deadline still reports `timeout`, with `destination_held`. | Fail closed and make the hold visible. |
+| I-021 | If a record cannot be saved before go, the run is stopped without running the program. | The group of a running program is always recorded. |
+| I-022 | `runs list` exits 1 when any record is unreadable. Unreadable records and `released` records without a group id have no release command. | No override (D-023). |

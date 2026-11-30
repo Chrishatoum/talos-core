@@ -1,1 +1,1 @@
-"""Talos Forge: the provider contract and the dispatcher. No real adapters yet."""
+"""Talos Forge: provider contract, dispatcher and execution engine. No real adapters yet."""

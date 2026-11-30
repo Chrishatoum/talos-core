@@ -1,4 +1,4 @@
-# Threat model (Phases 0 and 1)
+# Threat model (Phases 0 to 2)
 
 ## Assets
 Vault documents; credentials; runtime state; policy and configuration; the integrity of
@@ -10,6 +10,7 @@ approvals.
 | Owner | Trusted. Sole source of authorization. |
 | TALOS control plane (this code) and its dependencies | Trusted. Wires destinations, labels content, issues clocks. |
 | Provider CLIs and models | Untrusted. No real adapter exists; fakes only. |
+| Programs started by the execution engine | **Not confined.** Only a cooperative fake program is run. |
 | Provider adapter code inside the process | Its replies, failures and events are checked; the code itself is not confined. |
 | Documents, model output, messages, tool results | Untrusted data. Never authorization. |
 | Telegram | Untrusted for confidentiality. |
@@ -29,7 +30,12 @@ isolation.
 | Content reaching a provider unchecked | Enforced on the dispatcher route only | Every item, including the instruction, is authorized together; no unlabelled text field. |
 | Malformed or hostile provider replies and events | Enforced | Exact types and ranges; exception messages never read; bounded events. |
 | Provider lowering a label | Enforced against changes to what it receives | Output label fixed before the call; providers get copies. |
-| A provider call that never ends | Partly | Deadline and cancellation; a provider ignoring cancellation still blocks. |
+| A provider call that never ends | Partly | Deadline and cancellation; subprocess runs are stopped and cleaned up. An in-process provider ignoring cancellation still blocks. |
+| A request choosing the program, arguments or environment | Enforced | Fixed specifications; content only on standard input; no shell; empty starting environment. |
+| Processes left running after a run | Partly | The process group is ended and verified. A process that leaves the group escapes; one holding an output pipe is noticed. |
+| Capacity reused while a worker may still run | Partly | Held without evidence, also after restart. Holds depend on run records that the same user can edit. |
+| Signalling an unrelated process | Enforced | Only the supervisor signals, only its own group, only while the leader is uncollected. |
+| Runaway output, CPU, files or descriptors | Partly | Streaming output cap, deadline and basic resource limits. No memory or process count limit. |
 | Path traversal, symlink, hard link, special file escapes | Enforced for vault reads, except mount aliases | Component-by-component open without following symlinks. |
 | Config file swapped or redirected while loading | Partly | Containment is checked by path, separately from the opened file. |
 | Vault, state or config placed in the checkout or each other | Checked at load | Identity-based overlap and Git checks. |
@@ -60,11 +66,21 @@ isolation.
   suspension in between. It applies from the next check. Nothing sent can be recalled.
 - The vault reader hands labelled content to any trusted caller. Using it without the
   dispatcher is a mistake that source checks catch only partly.
-- A provider that ignores cancellation and never returns blocks its call until Phase 2 can
-  kill processes.
+- An in-process provider that ignores cancellation and never returns blocks its call.
+- A program that starts its own session leaves its process group. If it keeps an output pipe
+  open the run is held; if it closes them it is **not detected**.
+- "Cleanup confirmed" means the managed process group no longer exists, nothing more.
+- If the supervisor is lost, a program may keep running until it ends or the owner stops it.
+  If the supervisor and TALOS are both killed, programs survive.
+- A crash of TALOS leaves a record even when the supervisor cleaned up; the owner releases it.
+- A reused process group id delays a release until that group ends.
+- Cleanup runs after the deadline, so a call can end well after it: up to the report, exit
+  and drain timeouts (15, 15 and 2 seconds by default) in the worst case.
+- A program runs as your user: it can read and write your files, including run records, and
+  use the network. A private working directory is not isolation.
+- Resource limits are partial. Linux process watching is written but unverified.
 - Fakes show that the contract behaves, not that a real CLI can satisfy or be confined by it.
-- The output limit is applied after a reply exists in memory; streaming limits come in
-  Phase 2.
+- For in-process providers the output limit applies after a reply exists in memory.
 - Decisions include content digests, which could confirm guesses about very short content.
   Treat decision records as private.
 - Expiry relies on the system clock. Standing grants have no maximum lifetime.

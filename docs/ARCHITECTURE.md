@@ -27,7 +27,7 @@ talos-core/
     config.py
     models.py
     errors.py
-    __main__.py  # check-config
+    __main__.py  # check-config, runs
     service.py   # Later: application service
     atlas/       # Planning
     nexus/       # Scheduling and routing
@@ -77,7 +77,7 @@ The storage contract and classifications in SAFETY.md are normative. A trusted p
 
 
 ### Implementation status
-Phase 0 implements the labels, policy, in-memory disclosure grants, storage root checks, configuration and vault reading. Phase 1 adds the provider contract and dispatcher, exercised only by fake providers; no real adapter exists. All of this runs inside one process and are not operating-system isolation. See THREAT_MODEL.md and PROGRESS.md.
+Phase 0 implements the labels, policy, in-memory disclosure grants, storage root checks, configuration and vault reading. Phase 1 adds the provider contract and dispatcher. Phase 2 adds the execution engine in `forge/`: the dispatcher reserves capacity, an executor records each run and starts a supervisor, and the supervisor owns one process group; capacity returns only on evidence of cleanup. Only fake providers and a fake program exercise it; no real adapter exists. All of this runs inside one process and are not operating-system isolation. See THREAT_MODEL.md and PROGRESS.md.
 
 ## Branding and deployment model
 

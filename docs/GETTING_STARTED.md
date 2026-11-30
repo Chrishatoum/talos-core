@@ -19,3 +19,22 @@ Read README.md, CLAUDE.md and every file in docs/. Implement Phase 0 only. Secur
 - Has Claude accurately reported what is implemented vs merely planned?
 
 Only one GitHub repository is needed: talos-core. Do not create a remote talos-vault or separate dashboard repository.
+
+## Releasing a held run
+TALOS holds a destination when it cannot prove that a run's processes are gone: it then
+refuses work for it as `busy`, also after a restart. Nothing releases it automatically, and
+no release path signals a process. Phase 2 runs only fake programs.
+
+1. Stop TALOS. The commands refuse to run while it holds the run records.
+2. `uv run python -m talos runs list --config <config>` shows each held run and whether its
+   process groups are `present`, `gone` or `unknown`.
+3. If a group is present, look at it yourself (`ps -o pid,pgid,command -g <id>`). An id may
+   have been reused by an unrelated program. End a process only if you know what it is.
+4. `uv run python -m talos runs release <run id> --config <config>` succeeds only when every
+   recorded group is gone, and logs the release in `released.log` beside the records. There
+   is no override.
+5. A record marked `released` without a recorded program group cannot be released by the
+   command. The same applies to unreadable records. Both need manual inspection of the
+   `runs` directory under the state root.
+
+A check that a group is gone says nothing about a process that left the group.
