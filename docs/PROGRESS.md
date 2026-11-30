@@ -189,9 +189,63 @@ Known gaps carried forward: Ubuntu untested; the limitations and blockers above.
 Phase 2: see below.
 
 ## Phase 2: Execution engine
-**Status: design and plan approved on 2026-11-30; implementation in progress.**
+**Status: implemented on branch `phase-2`, awaiting owner review. Not merged, not pushed.**
 Design and plan: `docs/design/phase-2-execution-engine.md`, `docs/design/phase-2-plan.md`.
 Fake programs only. Development is on macOS; Ubuntu is unverified.
+
+### Changes
+- `forge/`: command specification, launcher, supervisor, process probing and exit watching,
+  run ledger, capacity limiter, executor, subprocess provider.
+- Dispatcher: reserves capacity first; new `busy` status and `destination_held`.
+- `python -m talos runs list` and `runs release`.
+- Fake program, misbehaving supervisors, process boundary rules, documentation.
+
+### Test results (2026-11-30, macOS 26.5.2, fresh clone of `77135a5`, empty uv cache)
+| Command | Result |
+|---|---|
+| `uv sync --locked` | exit 0 |
+| `uv run --locked pytest` (Python 3.12.13) | 732 passed |
+| `uv run --locked ruff check .` | no findings |
+| `uv run --locked ruff format --check .` | 100 files formatted |
+| `uv run --locked mypy` | no issues in 81 source files |
+| `pytest` on Python 3.14 | 732 passed |
+| Process tests, 20 runs in a row (existing environment) | 184 passed each time; no leftover process |
+
+The commit after this clone changes this file only. Before the final review, 15 deliberate
+breakages of cleanup and capacity rules were each caught by a test; this was not repeated
+after the review fixes.
+
+### Acceptance criteria (PHASES.md)
+| Criterion | Result | Evidence |
+|---|---|---|
+| Parallel execution and bounded concurrency | Met on macOS | `test_parallel_runs`, `test_capacity.py`, `test_dispatch_capacity.py` |
+| Failure, cancellation, timeout and cleanup | Met on macOS | Supervisor, executor, cancellation, loss and contract tests |
+| No leaked capacity or orphaned processes in tests | Met on macOS, for fake workers that stay in their group | Capacity assertions; leftover check on every test that starts the fake program |
+
+### Security review
+One fresh review of `a960b45..1398ad8`: startup cancellation, supervisor loss and restart
+holds held on every path it traced; verdict "with fixes". Fixed, test first:
+| Finding | Fix |
+|---|---|
+| A directory made unwritable by a program held its destination for good, and each refused release was logged as a release | Owner access is restored before removal, links never followed; a release is logged only after the files are gone |
+| The executor accepted a limiter that ignored leftover records | Refused at construction |
+
+### Deferred issues
+- `Start` is still sent after saving the supervisor id fails; the program never runs.
+- A stop signal landing as a supervisor wait returns can report a finished program as
+  `provider_error`.
+- A start slower than the confirm timeout is reported `unavailable` although the program may
+  have run and read input. **Fix before any retry or disclosure logic relies on it.**
+- `runs list` removes leftover temporary record files.
+- The loop-shutdown test accepts both held and released outcomes.
+- Record syncs run on the event loop.
+- Linux path unverified; short deadlines in some tests could fail on a very slow machine.
+
+### Limitations
+See THREAT_MODEL.md. Programs are not confined; a process that leaves its group can escape.
+
+### Approval
+Owner review: **pending**. Review the implementation choices I-017 to I-022 in DECISIONS.md.
 
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and
