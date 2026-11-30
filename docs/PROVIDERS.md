@@ -9,7 +9,7 @@ installed help output (Claude Code 2.1.316, codex-cli 0.172.0). `[unverified]` i
 open question. Official pages were read through a fetch tool, may describe newer versions
 than those installed, and must be re-read before an adapter is built.
 
-## Decide before Phase 2
+## Decide before real adapters
 These affect whether the planned subscription-based adapters may exist at all. This is not
 legal advice, and the owner should read the linked terms.
 
@@ -86,7 +86,7 @@ Not installed; documentation only. See the replacement notice above before any f
 | Persistence | Sessions are retained 30 days by default `[doc:G11]`; usage statistics are on by default `[doc:G7]`. |
 | Never use | `--yolo`; `billing.overageStrategy = "always"` `[summary:G11]`. |
 
-## Open questions for Phase 2
+## Open questions before real adapters
 1. Which providers are permitted for this use, and with which sign-in? For Codex, verify
    the rules of the chosen path before enabling it. Antigravity CLI needs its own review.
 2. Can each CLI be shown to run with no tools, connectors, user instructions or hooks?

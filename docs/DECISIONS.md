@@ -55,3 +55,14 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | I-014 | A `CancelledError` a provider raises without a caller cancellation is `provider_error`. | A failing provider must not take the caller down. |
 | I-015 | Other non-`Exception` errors from a provider (for example `SystemExit`) propagate. | They are process signals. |
 | I-016 | Events beyond the limit of 100 are counted with invalid ones in `dropped_events`. | One simple counter. |
+
+## Owner-approved, 2026-11-30 (Phase 2 design)
+
+| ID | Decision | Rationale |
+|---|---|---|
+| D-018 | Operating system isolation moves out of Phase 2 into a named isolation gate that blocks live use. Real provider calls, including smoke tests, and personal data stay disabled until OS isolation, filesystem and egress restrictions, credential handling and the privacy gates are demonstrated on the target host and the owner approves. | Fake-only execution can be built and tested first without loosening what live use requires. |
+| D-019 | Capacity is restored only on evidence of cleanup. Otherwise the destination is disabled and its slot retained. A restart is not evidence. The guarantee covers cooperative fake workers that stay in their process group. | An old worker may still be running. |
+| D-020 | With no free capacity the dispatcher returns `busy` before reading content or spending a grant. | No approval is spent or goes stale while waiting. |
+| D-021 | Phase 2 is developed on macOS. Ubuntu remains unverified. | No target host is available yet. |
+| D-022 | TALOS sends no signal after supervisor loss or an invalid report; it closes the control pipe and holds the run. Only the supervisor signals, and only its own group while the leader is uncollected. | A recorded group id may belong to an unrelated process, and a probe cannot prove otherwise. |
+| D-023 | The launcher gate, the on-disk run ledger, release without an override, and owner release after any TALOS crash are accepted. | Reviewed with the plan. |

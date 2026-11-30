@@ -9,6 +9,12 @@ Record for each milestone: changes, test commands/results, known limitations, se
 - 2026-11-29: owner signed off Phase 0, authorized the merge into `main` and the start of Phase 1.
 - 2026-11-30: owner approved Phase 1, authorized the merge into `main` and its push, and asked
   for a Phase 2 design to approve before any code.
+- 2026-11-30, added after sign-off: the owner reported the completed follow-up review of
+  Phase 1.
+- 2026-11-30: owner approved the Phase 2 design with changes (D-018 to D-020) and asked for an
+  implementation plan to review before any code.
+- 2026-11-30: owner approved the Phase 2 plan with one change (D-022) and chose a build with a
+  final reviewer.
 
 ## Phase 0: Foundation
 **Status: signed off by the owner on 2026-11-29 and merged into `main`.**
@@ -98,13 +104,13 @@ Limitations are listed in THREAT_MODEL.md.
 ### Deferred requirements
 | Needed by | Requirement |
 |---|---|
-| Before Phase 2 ends | OS isolation, separate users, filesystem and egress limits, handling of CLI credentials and ambient CLI config or connectors; demonstration on the target OS. |
+| Isolation gate (before any live use) | OS isolation, separate users, filesystem and egress restrictions, handling of CLI credentials and ambient CLI config or connectors; demonstration on the target host and owner approval. Moved out of Phase 2 on 2026-11-30 (D-018). |
 | Phase 3 | Persist grants (including spent and revoked ids) and policy decisions; retention periods. |
 | Phase 4 | Task state machine; how a goal's classification is declared, otherwise Telegram goals default to RESTRICTED and wait for a local processor. |
 | Phase 5 | "Provider" versus "vendor" independence across artifact lineage; sandbox for running model-written tests. |
 | Phase 6 | Review approval type; authenticated local interface for approvals (no phase currently builds one); reclassification workflow; showing the owner exact content and digest before a grant. |
 | Phase 7 | Fixed status-only notification templates; reconcile "receives verified draft" with PUBLIC-only Telegram. |
-| Before live data | Bind config containment to the opened file; enforce or verify vault mount boundaries on the target host. |
+| Isolation gate (privacy gates) | Bind config containment to the opened file; enforce or verify vault mount boundaries on the target host. |
 | Phase 8 | Encryption method, backups, deeper root checks (ancestors, ACLs, file modes). |
 | Open | Vault manifest file format; maximum lifetime for standing grants; CI. |
 
@@ -159,7 +165,11 @@ After the fixes (2026-11-30, macOS, fresh clone of `026bedd`, empty uv cache): `
 --locked` succeeds; 440 tests, ruff lint and format (69 files) and strict mypy (52 source
 files) pass on Python 3.12.13; tests also pass on 3.14. The eight new tests failed before the
 fix. The commit after this clone changes this file only. The table above is the earlier run.
-No follow-up review result was recorded before sign-off.
+
+Follow-up review: completed by the owner at `15b5187` **before sign-off**. The owner verified
+440 passing tests and clean lint, formatting and strict mypy checks, and accepted I-012 to
+I-016. This result was added to this record **after** sign-off (2026-11-30); the record merged
+at sign-off did not yet include it.
 
 ### Known limitations and deferred issues
 - In-process checks only; see THREAT_MODEL.md. Nothing has run on Ubuntu.
@@ -167,7 +177,7 @@ No follow-up review result was recorded before sign-off.
 - The 32-item limit is defined in both the vault reader and the dispatcher.
 - CLI research is partly from machine summaries; Antigravity CLI was not researched.
 
-### Blockers for Phase 2 real adapters
+### Blockers for real adapters
 Unattended subscription use is unresolved for Claude Code. Codex documents scripted use and
 a plan integration for local personal projects, but the rules for TALOS's path are not
 verified. Gemini CLI no longer serves consumer accounts (PROVIDERS.md). Owner decision needed. Phase 2
@@ -176,4 +186,15 @@ work with fake subprocesses is not blocked.
 ### Approval
 Owner sign-off: **given 2026-11-30**, including implementation choices I-012 to I-016.
 Known gaps carried forward: Ubuntu untested; the limitations and blockers above.
-Phase 2: design requested; no code.
+Phase 2: see below.
+
+## Phase 2: Execution engine
+**Status: design and plan approved on 2026-11-30; implementation in progress.**
+Design and plan: `docs/design/phase-2-execution-engine.md`, `docs/design/phase-2-plan.md`.
+Fake programs only. Development is on macOS; Ubuntu is unverified.
+
+## Isolation gate (required before any live use)
+**Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and
+personal data stay disabled until OS isolation, filesystem and egress restrictions,
+credential handling and the privacy gates are demonstrated on the target host and the owner
+approves.

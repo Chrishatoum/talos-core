@@ -5,12 +5,16 @@ Create uv project, typed configuration, module skeleton, pytest suite, lint/type
 Acceptance: fresh checkout can run tests; invalid config produces understandable errors; no secrets tracked; restricted and unknown classifications denied for cloud; separate roots validated.
 
 ## Phase 1 — Provider interface
-Define provider contract for bounded, permitted prompts and standardized result/events. Fake providers simulate success, timeout, malformed response, rate limiting and auth error. Investigate official installed CLI capabilities (documentation and help output, without sending model requests) before designing each real adapter. Start with read/draft-only operations. Implement destination policy checks with fakes; real adapters remain disabled and no live provider calls are made until isolation (Phase 2) and privacy gates pass and the owner approves.
+Define provider contract for bounded, permitted prompts and standardized result/events. Fake providers simulate success, timeout, malformed response, rate limiting and auth error. Investigate official installed CLI capabilities (documentation and help output, without sending model requests) before designing each real adapter. Start with read/draft-only operations. Implement destination policy checks with fakes; real adapters remain disabled and no live provider calls are made until the isolation gate below is passed.
 Acceptance: same contract suite passes for fakes; no live provider calls; unavailable provider does not crash service.
 
 ## Phase 2 — Execution engine
-Implement async lifecycle management of approved CLI subprocesses, output limits, cancellation, timeouts, concurrent stderr/stdout handling and terminal cleanup. Apply resource limits and isolation before live use; any real adapter smoke test comes after these are tested, is opt-in and is clearly reported. No shell interpolation or arbitrary subprocess commands.
-Acceptance: fake subprocess fixtures test parallel execution, bounded concurrency, failure, cancellation, timeout and cleanup. No leaked capacity or orphaned processes in tests.
+Implement async lifecycle management of approved CLI subprocesses, output limits, cancellation, timeouts, concurrent stderr/stdout handling and terminal cleanup. Apply basic resource limits. This milestone runs fake programs only and provides no operating-system isolation; real providers stay disabled. No shell interpolation or arbitrary subprocess commands.
+Acceptance: fake subprocess fixtures test parallel execution, bounded concurrency, failure, cancellation, timeout and cleanup. No leaked capacity or orphaned processes in tests, for fake workers that stay in their process group.
+
+## Isolation gate — required before any live use
+A named milestone with its own design and approval. It may be scheduled after any later phase, but nothing live precedes it. Until it is passed, real provider calls, including smoke tests, and personal data stay disabled. It covers OS isolation (separate users and containment of every worker process), filesystem restrictions, network egress restrictions, credential handling (including ambient CLI configuration and connectors) and the privacy gates in SAFETY.md, including binding configuration containment to the opened file and enforcing or verifying vault mount boundaries. A real adapter smoke test comes only after the gate, is opt-in and is clearly reported.
+Acceptance: each control demonstrated on the target host, and the owner's approval recorded. A demonstration on a development machine does not count for the target host.
 
 ## Phase 3 — Durable persistence
 Implement schema and migrations from ARCHITECTURE.md, transaction-safe state changes, immutable artifact metadata and redacted history. Reconcile unfinished work after restart. Store observed provider usage and cooldowns separately from estimates. Minimize stored text and test redaction and retention.

@@ -36,8 +36,8 @@ isolation.
 | Content leaking through errors or logs | Partly | Payload excluded from repr and serialization; errors omit values and paths. There is no logging system yet. |
 | Secrets committed to Git | Backstop only | `.gitignore` and a pattern scan of current files. History is not scanned. |
 | Tests contacting a live service | Partly | In-process socket guard; subprocesses are not covered. |
-| A worker or other process reading the vault directly | **Open** | Needs separate users, sandboxing and mounts (Phase 2 and 8). |
-| Provider CLI reading its own credentials or loading ambient connectors | **Open** | Design needed before Phase 2. |
+| A worker or other process reading the vault directly | **Open** | Needs separate users, sandboxing and mounts (isolation gate). |
+| Provider CLI reading its own credentials or loading ambient connectors | **Open** | Part of the isolation gate. |
 | Network exfiltration by a worker | **Open** | Egress control needed before live use. |
 | Trusted code mislabelling content, calling a provider directly or using loaded vault items unchecked | **Open** | Python cannot prevent it; rely on review and tests. |
 | Dependency or supply chain compromise | Partly | Few dependencies, locked hashes; no auditing. |
