@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from talos.errors import DispatchError
+from talos.forge.capacity import CapacityLimiter
 from talos.forge.contract import (
     Provider,
     ProviderEvent,
@@ -24,6 +25,7 @@ from talos.forge.events import EventRecorder
 from talos.forge.validation import check_failure, check_reply
 from talos.models import (
     ContentItem,
+    Destination,
     DestinationKind,
     DisclosureRequest,
     Purpose,
@@ -82,10 +84,16 @@ class DispatchResult(StrictModel):
     decision: Decision | None = None
     events: tuple[ProviderEvent, ...] = ()
     dropped_events: int = 0
+    destination_held: bool = False
+    """Cleanup of a run is unconfirmed, so this destination accepts no more work."""
 
 
 class Dispatcher:
-    """``providers`` is trusted wiring: it binds each destination id to its adapter."""
+    """``providers`` is trusted wiring: it binds each destination id to its adapter.
+
+    A provider that manages processes exposes ``capacity``; it must be the dispatcher's own
+    limiter, or a hold it places would be ignored.
+    """
 
     def __init__(
         self,
@@ -93,18 +101,23 @@ class Dispatcher:
         vault: VaultReader,
         providers: Mapping[str, Provider],
         clock: Callable[[], float] = time.monotonic,
+        capacity: CapacityLimiter | None = None,
     ) -> None:
-        for destination_id in providers:
+        capacity = capacity or CapacityLimiter()
+        for destination_id, provider in providers.items():
             destination = authorizer.registry.destination(destination_id)
             if destination is None or destination.kind not in _PROVIDER_KINDS:
                 raise DispatchError("a provider needs a registered processor destination")
+            if getattr(provider, "capacity", capacity) is not capacity:
+                raise DispatchError("a provider must share the dispatcher's capacity limiter")
+        self._capacity = capacity
         self._authorizer = authorizer
         self._vault = vault
         self._providers = dict(providers)
         self._clock = clock
 
     async def dispatch(self, request: DispatchRequest) -> DispatchResult:
-        """Load, check and authorize the content, then ask the provider once."""
+        """Reserve capacity, then load, check and authorize the content and ask once."""
         destination = self._authorizer.registry.destination(request.destination_id)
         provider = self._providers.get(request.destination_id)
         if destination is None or provider is None:
@@ -113,6 +126,23 @@ class Dispatcher:
                 destination_id=destination.destination_id if destination else None,
                 vendor=destination.vendor if destination else None,
             )
+        slot = self._capacity.try_reserve(destination.destination_id)
+        if slot is None:
+            # Nothing has been read, authorized or spent.
+            return DispatchResult(
+                status=ProviderStatus.BUSY,
+                destination_id=destination.destination_id,
+                vendor=destination.vendor,
+                destination_held=self._capacity.is_held(destination.destination_id),
+            )
+        try:
+            return await self._dispatch(request, destination, provider)
+        finally:
+            slot.close()  # a held run keeps its place in the limiter
+
+    async def _dispatch(
+        self, request: DispatchRequest, destination: Destination, provider: Provider
+    ) -> DispatchResult:
         context = self._gather(request)
         items = (request.instruction, *context)
         deadline = self._clock() + request.timeout_seconds
@@ -149,6 +179,7 @@ class Dispatcher:
                 destination_id=destination.destination_id,
                 vendor=destination.vendor,
                 decision=decision,
+                destination_held=self._capacity.is_held(destination.destination_id),
             )
         output = None
         if outcome.content is not None:
@@ -163,6 +194,7 @@ class Dispatcher:
             decision=decision,
             events=events,
             dropped_events=recorder.dropped,
+            destination_held=self._capacity.is_held(destination.destination_id),
         )
 
     async def _call(

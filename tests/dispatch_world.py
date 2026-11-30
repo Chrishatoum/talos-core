@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from talos.forge.capacity import CapacityLimiter
 from talos.forge.contract import Provider, ProviderReply
 from talos.forge.dispatcher import Dispatcher, DispatchRequest, DispatchResult
 from talos.models import Classification, ContentLabel, Purpose, TaskScope
@@ -49,6 +50,7 @@ def wire(
     manifest: Mapping[str, ContentLabel] = MANIFEST,
     clock: Callable[[], float] = time.monotonic,
     policy_clock: Callable[[], datetime] = lambda: NOW,
+    capacity: CapacityLimiter | None = None,
 ) -> Dispatcher:
     copy_fixtures(layout.vault)
     roots = validate_roots(
@@ -59,7 +61,8 @@ def wire(
         package_dir=layout.package,
     )
     authorizer = DisclosureAuthorizer(REGISTRY, store or GrantStore(), clock=policy_clock)
-    return Dispatcher(authorizer, VaultReader(roots, manifest), providers, clock=clock)
+    reader = VaultReader(roots, manifest)
+    return Dispatcher(authorizer, reader, providers, clock=clock, capacity=capacity)
 
 
 @dataclass
@@ -77,6 +80,7 @@ def build(
     manifest: Mapping[str, ContentLabel] = MANIFEST,
     clock: Callable[[], float] = time.monotonic,
     policy_clock: Callable[[], datetime] = lambda: NOW,
+    capacity: CapacityLimiter | None = None,
 ) -> World:
     """One fake provider wired to the cloud and local destinations."""
     store = GrantStore()
@@ -88,6 +92,7 @@ def build(
         manifest=manifest,
         clock=clock,
         policy_clock=policy_clock,
+        capacity=capacity,
     )
     return World(layout, store, provider, dispatcher)
 
