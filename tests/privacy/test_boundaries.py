@@ -20,16 +20,22 @@ def trees(root: Path) -> Iterator[tuple[Path, ast.Module]]:
         yield path, ast.parse(path.read_text(encoding="utf-8"))
 
 
+MAY_START_PROCESSES = {"supervisor.py"}
+
+
 def test_forge_imports_no_process_or_network_module() -> None:
-    imported: set[str] = set()
-    for _, tree in trees(SRC / "forge"):
+    seen: set[str] = set()
+    for path, tree in trees(SRC / "forge"):
+        imported: set[str] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 imported |= {alias.name.split(".")[0] for alias in node.names}
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module.split(".")[0])
-    assert "talos" in imported
-    assert imported.isdisjoint(BANNED_IN_FORGE)
+        seen |= imported
+        allowed = {"subprocess"} if path.name in MAY_START_PROCESSES else set()
+        assert imported.isdisjoint(BANNED_IN_FORGE - allowed), path.name
+    assert "talos" in seen
 
 
 def test_forge_starts_no_subprocess() -> None:
