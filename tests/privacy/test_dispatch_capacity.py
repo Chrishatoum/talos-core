@@ -149,9 +149,10 @@ def test_held_destination_is_reported(layout: Layout, timeout: bool) -> None:
 
 
 class Owning(FakeProvider):
-    def __init__(self, capacity: CapacityLimiter) -> None:
+    def __init__(self, capacity: CapacityLimiter, destination_id: str = DESTINATION) -> None:
         super().__init__(returning(ProviderReply("ok")))
         self.capacity = capacity
+        self.destination_id = destination_id
 
 
 def test_provider_with_another_limiter_is_refused(layout: Layout) -> None:
@@ -165,3 +166,19 @@ def test_provider_sharing_the_limiter_is_accepted(layout: Layout) -> None:
     capacity = CapacityLimiter()
     dispatcher = wire(layout, {DESTINATION: Owning(capacity)}, capacity=capacity)
     assert isinstance(dispatcher, Dispatcher)
+
+
+def test_provider_bound_to_another_destination_is_refused(layout: Layout) -> None:
+    """Its holds would land elsewhere and leave the requested destination eligible."""
+    capacity = CapacityLimiter()
+    provider = Owning(capacity, "synthetic-other")
+    with pytest.raises(DispatchError, match="destination"):
+        wire(layout, {DESTINATION: provider}, capacity=capacity)
+
+
+def test_provider_with_a_limiter_must_name_its_destination(layout: Layout) -> None:
+    capacity = CapacityLimiter()
+    provider = Owning(capacity)
+    del provider.destination_id
+    with pytest.raises(DispatchError, match="destination"):
+        wire(layout, {DESTINATION: provider}, capacity=capacity)

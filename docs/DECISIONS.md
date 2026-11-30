@@ -67,7 +67,9 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | D-022 | TALOS sends no signal after supervisor loss or an invalid report; it closes the control pipe and holds the run. Only the supervisor signals, and only its own group while the leader is uncollected. | A recorded group id may belong to an unrelated process, and a probe cannot prove otherwise. |
 | D-023 | The launcher gate, the on-disk run ledger, release without an override, and owner release after any TALOS crash are accepted. | Reviewed with the plan. |
 
-## Implementation choices made during Phase 2 (awaiting owner review)
+## Implementation choices made during Phase 2 (owner review, 2026-11-30)
+I-019 to I-022 are accepted. I-017 and I-018 are accepted in principle; handling of their
+startup errors is a condition of sign-off.
 
 | ID | Choice | Rationale |
 |---|---|---|

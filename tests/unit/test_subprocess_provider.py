@@ -146,6 +146,14 @@ def test_providers_are_keyed_by_their_destination(execution: ExecutionWorld) -> 
     provider = providers[DESTINATION]
     assert isinstance(provider, SubprocessProvider)
     assert provider.capacity is execution.capacity
+    assert provider.destination_id == DESTINATION
+
+
+def test_miswired_command_is_refused(layout: Layout, execution: ExecutionWorld) -> None:
+    spec = fake_spec("reply", execution.pid_dir, destination_id="synthetic-other")
+    provider = SubprocessProvider(spec, execution.executor())
+    with pytest.raises(DispatchError):
+        wire(layout, {DESTINATION: provider}, capacity=execution.capacity)
 
 
 def dispatched(layout: Layout, execution: ExecutionWorld, mode: str, **overrides: Any) -> Any:

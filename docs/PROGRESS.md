@@ -15,6 +15,8 @@ Record for each milestone: changes, test commands/results, known limitations, se
   implementation plan to review before any code.
 - 2026-11-30: owner approved the Phase 2 plan with one change (D-022) and chose a build with a
   final reviewer.
+- 2026-11-30: owner reviewed Phase 2 at `f10156f`: pass with conditions. The branch stays
+  local.
 
 ## Phase 0: Foundation
 **Status: signed off by the owner on 2026-11-29 and merged into `main`.**
@@ -189,7 +191,8 @@ Known gaps carried forward: Ubuntu untested; the limitations and blockers above.
 Phase 2: see below.
 
 ## Phase 2: Execution engine
-**Status: implemented on branch `phase-2`, awaiting owner review. Not merged, not pushed.**
+**Status: passed with conditions on 2026-11-30; fixes made, awaiting the owner's check. Not
+signed off, not merged, not pushed.**
 Design and plan: `docs/design/phase-2-execution-engine.md`, `docs/design/phase-2-plan.md`.
 Fake programs only. Development is on macOS; Ubuntu is unverified.
 
@@ -230,12 +233,32 @@ holds held on every path it traced; verdict "with fixes". Fixed, test first:
 | A directory made unwritable by a program held its destination for good, and each refused release was logged as a release | Owner access is restored before removal, links never followed; a release is logged only after the files are gone |
 | The executor accepted a limiter that ignored leftover records | Refused at construction |
 
+### Owner review (2026-11-30, `f10156f`): pass with conditions
+The owner verified 732 passing tests, clean ruff lint and format, strict mypy (81 source
+files) and a clean branch diff check, on macOS with Python 3.12.13 in the existing
+environment. Fresh installation, Python 3.14 and the breakage checks were not repeated.
+
+| Finding | Fix | Regression tests |
+|---|---|---|
+| Medium: a pipe setup error after the supervisor started was reported as never started, freeing capacity | Everything that can fail happens before the supervisor starts; a later close error is ignored and the run is followed | A fault at each of the five pipe setups: no process, no leaked descriptor. A fault after the start: normal evidence-based run |
+| Medium: a provider wired under another id than its command's could hold the wrong destination | The dispatcher requires both ids to match at construction | Mismatched and missing id |
+| Low: the log recorded a release before it completed | `cleanup_verified` before record removal, `released` after it | Record removal fails; either log write fails |
+
+After the fixes (2026-11-30, macOS, working tree on top of `f10156f`, existing environment):
+744 tests, ruff lint and format (102 files) and strict mypy (82 source files) pass on Python
+3.12.13; the 744 tests also pass on 3.14. Twelve new tests and two extended ones failed
+before the fixes. 138 process tests passed in each of 20 runs, with no leftover process. Not
+run: fresh clone, breakage check.
+
+Blocker for automatic retry logic: the slow start reported as `unavailable` (below).
+
 ### Deferred issues
 - `Start` is still sent after saving the supervisor id fails; the program never runs.
 - A stop signal landing as a supervisor wait returns can report a finished program as
   `provider_error`.
 - A start slower than the confirm timeout is reported `unavailable` although the program may
-  have run and read input. **Fix before any retry or disclosure logic relies on it.**
+  have run and read input. **Blocks automatic retry logic; fix before any retry or
+  disclosure logic relies on it.**
 - `runs list` removes leftover temporary record files.
 - The loop-shutdown test accepts both held and released outcomes.
 - Record syncs run on the event loop.
@@ -245,7 +268,8 @@ holds held on every path it traced; verdict "with fixes". Fixed, test first:
 See THREAT_MODEL.md. Programs are not confined; a process that leaves its group can escape.
 
 ### Approval
-Owner review: **pending**. Review the implementation choices I-017 to I-022 in DECISIONS.md.
+Owner sign-off: **not yet given**. I-019 to I-022 accepted; I-017 and I-018 accepted in
+principle, conditional on the startup error handling above.
 
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and

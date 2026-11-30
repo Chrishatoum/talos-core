@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from talos.errors import LedgerError
+from talos.forge import ledger as ledger_module
 from talos.forge.capacity import CapacityLimiter
 from talos.forge.ledger import RunLedger, RunPhase, RunRecord
 from talos.forge.processes import GroupState
@@ -35,6 +36,10 @@ def mode(path: Path) -> int:
 
 def record_file(state: Path, record: RunRecord) -> Path:
     return state / "runs" / f"{record.run_id}.json"
+
+
+def entries(log: Path) -> list[dict[str, object]]:
+    return [json.loads(line) for line in log.read_text().splitlines()]
 
 
 def released(ledger: RunLedger, record: RunRecord) -> RunRecord:
@@ -234,12 +239,75 @@ def test_release_logs_then_removes(ledger: RunLedger, state: Path) -> None:
     assert ledger.records() == ()
     assert not ledger.workdir(record.run_id).exists()
     log = state / "runs" / "released.log"
-    entry = json.loads(log.read_text().splitlines()[-1])
-    assert entry["run_id"] == record.run_id
-    assert entry["destination_id"] == DESTINATION
-    assert entry["released_at"]
-    assert entry["probes"] == [[4001, "gone"], [4002, "gone"]]
+    verified, completed = entries(log)
+    assert verified["event"] == "cleanup_verified"
+    assert completed["event"] == "released"
+    for entry in (verified, completed):
+        assert entry["run_id"] == record.run_id
+        assert entry["destination_id"] == DESTINATION
+        assert entry["at"]
+    assert verified["probes"] == [[4001, "gone"], [4002, "gone"]]
     assert mode(log) == 0o600
+
+
+def test_release_whose_record_cannot_be_removed_is_not_logged_as_released(
+    ledger: RunLedger, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = released(ledger, ledger.create(DESTINATION))
+    real = Path.unlink
+
+    def refuse(path: Path, missing_ok: bool = False) -> None:
+        if path == record_file(state, record):
+            raise PermissionError
+        real(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    with pytest.raises(LedgerError, match="record could not be removed"):
+        ledger.release(record.run_id, probe=lambda pgid: GroupState.GONE)
+    assert ledger.records() == (record,)
+    assert record_file(state, record).exists()
+    assert CapacityLimiter(ledger).try_reserve(DESTINATION) is None
+    log = state / "runs" / "released.log"
+    assert [entry["event"] for entry in entries(log)] == ["cleanup_verified"]
+
+    monkeypatch.setattr(Path, "unlink", real)
+    ledger.release(record.run_id, probe=lambda pgid: GroupState.GONE)
+    assert [entry["event"] for entry in entries(log)] == [
+        "cleanup_verified",
+        "cleanup_verified",
+        "released",
+    ]
+
+
+def test_release_keeps_the_record_if_the_evidence_cannot_be_logged(
+    ledger: RunLedger, state: Path
+) -> None:
+    record = released(ledger, ledger.create(DESTINATION))
+    (state / "runs" / "released.log").mkdir()
+    with pytest.raises(LedgerError, match="still held"):
+        ledger.release(record.run_id, probe=lambda pgid: GroupState.GONE)
+    assert ledger.records() == (record,)
+    assert record_file(state, record).exists()
+
+
+def test_release_reports_a_completion_that_could_not_be_logged(
+    ledger: RunLedger, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = released(ledger, ledger.create(DESTINATION))
+    real = ledger_module._write_all
+    writes: list[bytes] = []
+
+    def second_fails(descriptor: int, data: bytes) -> None:
+        writes.append(data)
+        if len(writes) == 2:
+            raise OSError
+        real(descriptor, data)
+
+    monkeypatch.setattr(ledger_module, "_write_all", second_fails)
+    with pytest.raises(LedgerError, match="was released, but"):
+        ledger.release(record.run_id, probe=lambda pgid: GroupState.GONE)
+    assert ledger.records() == ()
+    assert not record_file(state, record).exists()
 
 
 def test_release_of_a_preparing_record_without_ids(ledger: RunLedger) -> None:

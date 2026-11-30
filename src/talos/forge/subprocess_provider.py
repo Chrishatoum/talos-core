@@ -42,6 +42,11 @@ class SubprocessProvider:
         """The limiter that holds unconfirmed runs. The dispatcher must use the same one."""
         return self._executor.capacity
 
+    @property
+    def destination_id(self) -> str:
+        """The destination whose runs are recorded and held. It must match the wiring."""
+        return self._spec.destination_id
+
     async def run(self, request: ProviderRequest, emit: EventSink) -> ProviderReply:
         execution = await self._executor.execute(
             self._spec,

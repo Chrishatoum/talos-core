@@ -295,7 +295,11 @@ class Executor:
                 await channel.send(Go())
 
     def _spawn(self) -> tuple["subprocess.Popen[bytes]", tuple[PipeEnd, ...]]:
-        """Start the supervisor. Returns control, report, input, output and error pipes."""
+        """Start the supervisor. Returns control, report, input, output and error pipes.
+
+        An error from here means no supervisor exists, so everything that can fail is done
+        before it starts.
+        """
         theirs: list[int] = []
         ours: list[int] = []
         try:
@@ -303,6 +307,7 @@ class Executor:
                 read, write = os.pipe()
                 theirs.append(read if child_reads else write)
                 ours.append(write if child_reads else read)
+            pipes = tuple(PipeEnd(descriptor) for descriptor in ours)
             control, report, stdin, stdout, stderr = theirs
             process = subprocess.Popen(  # noqa: S603 - a fixed, trusted command
                 [
@@ -319,14 +324,16 @@ class Executor:
                 env={},
                 start_new_session=True,
             )
-        except OSError:
+        except BaseException:
             for descriptor in ours:
                 os.close(descriptor)
             raise
         finally:
             for descriptor in theirs:
-                os.close(descriptor)
-        return process, tuple(PipeEnd(descriptor) for descriptor in ours)
+                # A supervisor may exist by now, so this must not look like a failed start.
+                with contextlib.suppress(OSError):
+                    os.close(descriptor)
+        return process, pipes
 
 
 async def _feed(pipe: PipeEnd, data: bytes) -> None:

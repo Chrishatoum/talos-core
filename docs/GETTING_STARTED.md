@@ -31,8 +31,11 @@ no release path signals a process. Phase 2 runs only fake programs.
 3. If a group is present, look at it yourself (`ps -o pid,pgid,command -g <id>`). An id may
    have been reused by an unrelated program. End a process only if you know what it is.
 4. `uv run python -m talos runs release <run id> --config <config>` succeeds only when every
-   recorded group is gone, and logs the release in `released.log` beside the records. There
-   is no override.
+   recorded group is gone. There is no override. In `released.log` beside the records,
+   `cleanup_verified` means the groups were gone and the working directory removed;
+   `released` means the run's record was removed too. A `cleanup_verified` entry without a
+   `released` entry is not a completed release: check with `runs list`. If the command says
+   the run was released but its completion could not be logged, the run is no longer held.
 5. A record marked `released` without a recorded program group cannot be released by the
    command. The same applies to unreadable records. Both need manual inspection of the
    `runs` directory under the state root.

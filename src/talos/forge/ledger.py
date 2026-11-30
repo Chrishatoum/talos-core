@@ -234,7 +234,11 @@ class RunLedger:
     def release(
         self, run_id: str, probe: Callable[[int], GroupState] = probe_group
     ) -> tuple[tuple[int, GroupState], ...]:
-        """The owner's release: refused unless every recorded process group is gone."""
+        """The owner's release: refused unless every recorded process group is gone.
+
+        The log gets ``cleanup_verified`` while the run is still held, then ``released``
+        once its record is gone. Only the second means the release completed.
+        """
         self._require_open()
         if not _RUN_ID.fullmatch(run_id) or run_id not in self._records:
             raise LedgerError("unknown run")
@@ -253,28 +257,34 @@ class RunLedger:
             if state is not GroupState.GONE:
                 raise LedgerError(f"{held}: process group {pgid} is {state.value}")
             probed.append((pgid, state))
-        # Logged only once the files are gone, so the log never claims a refused release.
         self._remove_workdir(run_id)
-        self._log(record, probed)
+        try:
+            self._log("cleanup_verified", record, probes=[[p, s.value] for p, s in probed])
+        except OSError:
+            raise LedgerError("the release could not be logged, so the run is still held") from None
         self._remove_record(run_id)
+        try:
+            self._log("released", record)
+        except OSError:
+            raise LedgerError(
+                "the run was released, but its completion could not be logged"
+            ) from None
         return tuple(probed)
 
-    def _log(self, record: RunRecord, probed: list[tuple[int, GroupState]]) -> None:
+    def _log(self, event: str, record: RunRecord, **details: object) -> None:
         entry = {
+            "event": event,
             "run_id": record.run_id,
             "destination_id": record.destination_id,
-            "released_at": datetime.now(UTC).isoformat(),
-            "probes": [[pgid, state.value] for pgid, state in probed],
+            "at": datetime.now(UTC).isoformat(),
+            **details,
         }
         flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+        descriptor = os.open(self._runs / _LOG, flags, 0o600)
         try:
-            descriptor = os.open(self._runs / _LOG, flags, 0o600)
-            try:
-                _write_all(descriptor, json.dumps(entry).encode("ascii") + b"\n")
-            finally:
-                os.close(descriptor)
-        except OSError:
-            raise LedgerError("the release could not be logged") from None
+            _write_all(descriptor, json.dumps(entry).encode("ascii") + b"\n")
+        finally:
+            os.close(descriptor)
 
     def _write(self, record: RunRecord) -> None:
         self._require_open()

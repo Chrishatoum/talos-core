@@ -88,7 +88,8 @@ this process and after any restart. An unreadable record holds every destination
 **What resumes it.** The owner stops TALOS and runs the release command for that run. It
 probes every process group id in the record and refuses unless each one is gone, reporting
 that the run is still held and its capacity stays reserved. A record
-without a group id means go was never sent, so the program never ran. A release is logged.
+without a group id means go was never sent, so the program never ran. A release is logged:
+the cleanup evidence before the record is removed, the completed release after it.
 There is no automatic release and no override option; if an id has been reused by another
 program, release waits until that group ends.
 

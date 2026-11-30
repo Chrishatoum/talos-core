@@ -91,8 +91,9 @@ class DispatchResult(StrictModel):
 class Dispatcher:
     """``providers`` is trusted wiring: it binds each destination id to its adapter.
 
-    A provider that manages processes exposes ``capacity``; it must be the dispatcher's own
-    limiter, or a hold it places would be ignored.
+    A provider that manages processes exposes ``capacity`` and ``destination_id``. The
+    limiter must be the dispatcher's own and the id the one it is registered under, or a
+    hold it places would be ignored or land on another destination.
     """
 
     def __init__(
@@ -110,6 +111,10 @@ class Dispatcher:
                 raise DispatchError("a provider needs a registered processor destination")
             if getattr(provider, "capacity", capacity) is not capacity:
                 raise DispatchError("a provider must share the dispatcher's capacity limiter")
+            if hasattr(provider, "capacity") and (
+                getattr(provider, "destination_id", None) != destination_id
+            ):
+                raise DispatchError("a provider must run for the destination it is wired to")
         self._capacity = capacity
         self._authorizer = authorizer
         self._vault = vault

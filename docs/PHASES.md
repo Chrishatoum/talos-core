@@ -21,6 +21,8 @@ Implement schema and migrations from ARCHITECTURE.md, transaction-safe state cha
 Acceptance: migration, restart, integrity and interrupted-task tests; no duplicate execution records from repeated events; unknown usage remains unknown.
 
 ## Phase 4 — Planning, scheduler and router
+No automatic retry until the ambiguous slow start is resolved: a run reported `unavailable`
+may have executed and read its input (PROGRESS.md, Phase 2).
 Begin with synthetic DAGs; then optionally enable bounded goal decomposition for supported productivity tasks. Validate plans before dispatch. Schedule dependency-ready work, reserve capacity, route by eligibility and capability, and record decisions. No autonomous external actions or unrestricted agent tools. Enforce classification and approved destination before planning and dispatch; no local-only cloud fallback.
 Acceptance: parallel independent branches, dependency ordering, cycle rejection, cancellation propagation, unavailable-provider pause and fair scheduling tested with fakes.
 
