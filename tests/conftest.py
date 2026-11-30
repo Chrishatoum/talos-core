@@ -5,6 +5,7 @@ from typing import NoReturn
 
 import pytest
 
+from tests.execution_world import execution
 from tests.layout import Layout, make_layout
 from tests.process_world import assert_nothing_left
 
@@ -33,3 +34,6 @@ def pid_dir(tmp_path: Path) -> Iterator[Path]:
     directory.mkdir()
     yield directory
     assert_nothing_left(directory)
+
+
+__all__ = ["execution"]

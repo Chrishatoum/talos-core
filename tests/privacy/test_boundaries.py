@@ -20,7 +20,7 @@ def trees(root: Path) -> Iterator[tuple[Path, ast.Module]]:
         yield path, ast.parse(path.read_text(encoding="utf-8"))
 
 
-MAY_START_PROCESSES = {"supervisor.py"}
+MAY_START_PROCESSES = {"executor.py", "supervisor.py"}
 
 
 def test_forge_imports_no_process_or_network_module() -> None:

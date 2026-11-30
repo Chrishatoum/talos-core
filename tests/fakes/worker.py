@@ -18,9 +18,9 @@ CHATTER = b"x" * 65536
 def record(name: str) -> None:
     directory = os.environ.get("FAKE_PID_DIR")
     if directory:
-        target = Path(directory) / f"{name}.{os.getpid()}"
-        target.with_suffix(".tmp").write_text(str(os.getpid()))
-        target.with_suffix(".tmp").rename(target)
+        temporary = Path(directory) / f"{os.getpid()}.{name}.tmp"
+        temporary.write_text(str(os.getpid()))
+        temporary.rename(Path(directory) / f"{name}.{os.getpid()}")
 
 
 def hang() -> None:
@@ -90,6 +90,10 @@ def main(mode: str) -> int:
     match mode:
         case "reply":
             say(b"synthetic draft")
+        case "show-record":
+            records = Path(os.environ["FAKE_RUNS"]).glob("*.json")
+            body = {"records": [json.loads(p.read_text()) for p in records], "pgid": os.getpgrp()}
+            say(json.dumps(body).encode())
         case "echo-input":
             say(sys.stdin.buffer.read())
         case "exit-3" | "exit-4" | "exit-5" | "exit-9":
