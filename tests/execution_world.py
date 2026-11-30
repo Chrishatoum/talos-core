@@ -84,7 +84,7 @@ class ExecutionWorld:
 
 @pytest.fixture
 def execution(tmp_path: Path, pid_dir: Path) -> Iterator[ExecutionWorld]:
-    state = tmp_path.resolve() / "state"
+    state = tmp_path.resolve() / "execution-state"  # beside any layout
     state.mkdir(mode=0o700)
     ledger = RunLedger.open(state)
     world = ExecutionWorld(state, pid_dir, ledger, CapacityLimiter(ledger))
