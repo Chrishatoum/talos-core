@@ -111,7 +111,8 @@ Owner sign-off: **given 2026-11-29**, after the follow-up review reported the co
 Known gaps carried forward: Ubuntu untested; the "Before live data" requirements above.
 
 ## Phase 1: Provider interface
-**Status: implemented on branch `phase-1`, awaiting owner review. Not merged, not pushed.**
+**Status: review conditions addressed on branch `phase-1`, awaiting follow-up review.
+Not merged, not pushed.**
 
 ### Changes
 - `forge/`: provider contract, runtime validation, event recorder, dispatcher.
@@ -141,9 +142,23 @@ The commit after this clone changes documentation only.
 | Unavailable provider does not crash the service | Met | Contract suite, `test_dispatch.py`, `test_dispatch_outcomes.py` |
 
 ### Security review
-Self-review only; **no independent review yet**. It found that a provider could lower draft and
+Self-review during the build found that a provider could lower draft and
 vault labels through shared objects; fixed with a regression test (I-013). No mutation check
 was run for this phase.
+
+An outside review of `95fe605` gave **pass with conditions**; both findings are fixed:
+| Finding | Fix | Regression tests |
+|---|---|---|
+| Medium: the deadline could expire during preparation and the provider still be called | The clock is read after all preparation, immediately before the call; the timer uses the time left then | Zero calls and a spent grant; timer covers only the remainder |
+| Low: caller cancellation left the event recorder open | The recorder closes in `finally` | Late events ignored, with cancellation raised or swallowed |
+
+It also asked for the Codex research to cover the ChatGPT plan integration (PROVIDERS.md).
+
+After the fixes (2026-11-30, macOS, fresh clone of `026bedd`, empty uv cache): `uv sync
+--locked` succeeds; 440 tests, ruff lint and format (69 files) and strict mypy (52 source
+files) pass on Python 3.12.13; tests also pass on 3.14. The eight new tests failed before the
+fix. The commit after this clone changes this file only. The table above is the earlier run.
+The follow-up review has not happened yet.
 
 ### Known limitations and deferred issues
 - In-process checks only; see THREAT_MODEL.md. Nothing has run on Ubuntu.
@@ -152,8 +167,9 @@ was run for this phase.
 - CLI research is partly from machine summaries; Antigravity CLI was not researched.
 
 ### Blockers for Phase 2 real adapters
-Subscription use through automation is not clearly permitted for Claude Code or Codex, and
-Gemini CLI no longer serves consumer accounts (PROVIDERS.md). Owner decision needed. Phase 2
+Unattended subscription use is unresolved for Claude Code. Codex documents scripted use and
+a plan integration for local personal projects, but the rules for TALOS's path are not
+verified. Gemini CLI no longer serves consumer accounts (PROVIDERS.md). Owner decision needed. Phase 2
 work with fake subprocesses is not blocked.
 
 ### Approval
