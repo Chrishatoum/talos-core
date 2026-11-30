@@ -1,6 +1,6 @@
 # Provider CLI findings
 
-Research date: 2026-11-29. Nothing here was tested against a model: only version and help
+Research date: 2026-11-29; Codex sign-in paths extended 2026-11-30. Nothing here was tested against a model: only version and help
 commands were run, and no sign-in, installation or model request was made. No adapter exists.
 
 Tags: `[doc:N]` read on the official page numbered N under Sources. `[summary:N]` same page,
@@ -16,11 +16,38 @@ legal advice, and the owner should read the linked terms.
 | CLI | Finding |
 |---|---|
 | Claude Code | The consumer terms bar access "through automated or non-human means" except with an API key or "where we otherwise explicitly permit it" `[doc:C6]`. The compliance page says subscription sign-in is for "ordinary use of Claude Code and other native Anthropic applications", and that developers building products, including with the Agent SDK, should use API keys `[doc:C5]`. Headless mode and a token "for CI and scripts" are documented `[doc:C1][doc:C2]`. Whether a personal orchestrator on a subscription is permitted is not settled by the pages read `[unverified]`. |
-| Codex | API keys are "the recommended default for automation"; ChatGPT-account automation is described for private, trusted runners `[summary:O1][summary:O3]`. The terms bar automatically or programmatically extracting output and bypassing rate limits `[doc:O7]`. How that applies to `codex exec` with a ChatGPT sign-in is not stated `[unverified]`. |
+| Codex | Scripted `codex exec` and a ChatGPT plan integration for local personal projects are both documented, under different rules; see "Codex sign-in paths". Neither is cleared for TALOS yet `[unverified]`. |
 | Gemini CLI | Replaced by Antigravity CLI for free and Google AI Pro/Ultra accounts on 2026-06-18; Gemini CLI remains for enterprise licences and paid API keys `[doc:G3][doc:G1]`. Other pages still list the old tiers `[doc:G5][doc:G6]`. Third-party access using its sign-in is called a terms violation `[doc:G7]`. Antigravity CLI was not researched. |
 
 TALOS forbids silently switching to paid API use. Using API keys instead would be an owner
 decision with a cost.
+
+## Codex sign-in paths
+Which rules apply depends on how Codex is signed in. No path has been chosen or tried.
+
+| Path | Documented | Rules and gaps |
+|---|---|---|
+| `codex exec` with the saved ChatGPT sign-in | Scripted use is documented `[doc:O1]` and reuses saved sign-in by default `[summary:O1]`. | API keys are recommended for automation; account sign-in in CI is for cases that specifically need it, on trusted private runners, one `auth.json` per machine or job stream `[summary:O8]`. No page read says whether unattended personal runs are permitted `[unverified]`. |
+| Sign in with ChatGPT plan usage, driving `codex app-server` | Offered to open-source projects and personal projects that run locally `[doc:O9]`. The app registers itself in the sign-in flow, obtains and stores the tokens, and passes the access token to an app-server child process `[doc:O11][doc:O12]`. No page covers `codex exec` with such a token `[unverified]`. | Preview with request limits; hosted tools unavailable, while Codex can still run local shell and MCP tools `[doc:O13]`. Governed by the SIWC terms `[doc:O14][doc:O15]`. |
+| API key | Recommended default for automation `[summary:O1][summary:O8]`. | Billed as API use; pricing not researched. Needs an owner decision. |
+
+SIWC terms (effective 2026-11-04) `[doc:O15]`: tokens only through the supported flow, stored
+locally under the user's control and never shared; requests must come from the user's
+activity or expressly authorized automations, from a runtime the user controls, with express
+consent before background use; plan usage only for the connected application, with no general
+purpose access for other tools; no bypassing usage limits. They incorporate the Terms of Use,
+with an exception tied to their Section 3.2, which was not examined, and the Usage Policies
+`[doc:O16]`. How the clause on programmatic extraction `[doc:O7]` applies to this path is not
+stated `[unverified]`. The terms page served was the Europe version, for the EEA, Switzerland
+and the UK.
+
+Open points `[unverified]`: pages disagree on eligible plans (Plus and Pro `[doc:O9]`, or also
+Go and Business `[doc:O10]`); one page says Sign in with ChatGPT is limited to selected
+commercial partners while others offer plan usage to local projects; whether it is a beta
+service under the Service Terms.
+
+Design effect if chosen: TALOS would hold OAuth tokens, which it does not do today, and would
+drive app-server instead of one `codex exec` call. Both need review against SAFETY.md.
 
 ## Claude Code
 | Topic | Findings |
@@ -60,7 +87,8 @@ Not installed; documentation only. See the replacement notice above before any f
 | Never use | `--yolo`; `billing.overageStrategy = "always"` `[summary:G11]`. |
 
 ## Open questions for Phase 2
-1. Which providers are permitted for this use, and with which sign-in?
+1. Which providers are permitted for this use, and with which sign-in? For Codex, verify
+   the rules of the chosen path before enabling it. Antigravity CLI needs its own review.
 2. Can each CLI be shown to run with no tools, connectors, user instructions or hooks?
 3. Can each be confined from the vault and other files by the operating system?
 4. How are API key variables kept out of the child environment so billing cannot change?
@@ -82,6 +110,15 @@ Not installed; documentation only. See the replacement notice above before any f
 | O5 | https://learn.chatgpt.com/docs/config-file/config-reference |
 | O6 | https://learn.chatgpt.com/docs/pricing |
 | O7 | https://openai.com/policies/terms-of-use/ |
+| O8 | https://learn.chatgpt.com/docs/auth/ci-cd-auth |
+| O9 | https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt |
+| O10 | https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites |
+| O11 | https://developers.openai.com/siwc/token-sharing-open-source/sign-in |
+| O12 | https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server |
+| O13 | https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations |
+| O14 | https://openai.com/policies/service-terms/ |
+| O15 | https://openai.com/policies/sign-in-with-chatgpt-terms/ |
+| O16 | https://openai.com/policies/usage-policies/ |
 | G1 | https://github.com/google-gemini/gemini-cli |
 | G3 | https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/ |
 | G4 | https://geminicli.com/docs/cli/headless/ |
