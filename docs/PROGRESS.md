@@ -7,6 +7,8 @@ Record for each milestone: changes, test commands/results, known limitations, se
 - 2026-11-28: Phase 0 plan approved by the owner (decisions D-001 to D-013).
 - 2026-11-28: review of `f7f2a8c` returned "pass with conditions"; owner approved D-014.
 - 2026-11-29: owner signed off Phase 0, authorized the merge into `main` and the start of Phase 1.
+- 2026-11-30: owner approved Phase 1, authorized the merge into `main` and its push, and asked
+  for a Phase 2 design to approve before any code.
 
 ## Phase 0: Foundation
 **Status: signed off by the owner on 2026-11-29 and merged into `main`.**
@@ -111,8 +113,7 @@ Owner sign-off: **given 2026-11-29**, after the follow-up review reported the co
 Known gaps carried forward: Ubuntu untested; the "Before live data" requirements above.
 
 ## Phase 1: Provider interface
-**Status: review conditions addressed on branch `phase-1`, awaiting follow-up review.
-Not merged, not pushed.**
+**Status: signed off by the owner on 2026-11-30 and merged into `main`.**
 
 ### Changes
 - `forge/`: provider contract, runtime validation, event recorder, dispatcher.
@@ -158,7 +159,7 @@ After the fixes (2026-11-30, macOS, fresh clone of `026bedd`, empty uv cache): `
 --locked` succeeds; 440 tests, ruff lint and format (69 files) and strict mypy (52 source
 files) pass on Python 3.12.13; tests also pass on 3.14. The eight new tests failed before the
 fix. The commit after this clone changes this file only. The table above is the earlier run.
-The follow-up review has not happened yet.
+No follow-up review result was recorded before sign-off.
 
 ### Known limitations and deferred issues
 - In-process checks only; see THREAT_MODEL.md. Nothing has run on Ubuntu.
@@ -173,4 +174,6 @@ verified. Gemini CLI no longer serves consumer accounts (PROVIDERS.md). Owner de
 work with fake subprocesses is not blocked.
 
 ### Approval
-Owner review: **pending**. Phase 2: not started.
+Owner sign-off: **given 2026-11-30**, including implementation choices I-012 to I-016.
+Known gaps carried forward: Ubuntu untested; the limitations and blockers above.
+Phase 2: design requested; no code.

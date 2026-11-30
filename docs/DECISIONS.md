@@ -46,7 +46,7 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | D-016 | A single-use grant is spent once the call is authorized, even if the deadline passes or the provider fails. Nothing is spent when no provider is wired or validation or policy denies. No availability check beforehand. Keeps I-004. | A later attempt needs a fresh check and, for confidential content, a new grant. |
 | D-017 | The owner chooses and changes sensitivity through a trusted interface once one exists. Provider output inherits the highest input sensitivity. | Neither a model nor a provider may lower a label. |
 
-## Implementation choices made during Phase 1 (awaiting owner review)
+## Implementation choices made during Phase 1 (accepted with sign-off, 2026-11-30)
 
 | ID | Choice | Rationale |
 |---|---|---|
