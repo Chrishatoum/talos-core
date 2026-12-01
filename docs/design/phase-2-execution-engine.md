@@ -2,7 +2,7 @@
 
 Status: **approved by the owner on 2026-11-30 with changes** (isolation gate, cleanup
 evidence, `busy`, and no signal from TALOS after supervisor loss), all included. SAFETY.md
-stays normative. Implemented on branch `phase-2`, awaiting review.
+stays normative. Implemented and signed off on 2026-12-01.
 
 ## Intent
 Run a local program as a provider and always get it back under control: bounded input,

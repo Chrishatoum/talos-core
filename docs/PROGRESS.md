@@ -17,6 +17,8 @@ Record for each milestone: changes, test commands/results, known limitations, se
   final reviewer.
 - 2026-11-30: owner reviewed Phase 2 at `f10156f`: pass with conditions. The branch stays
   local.
+- 2026-12-01: owner verified the fixes, signed off Phase 2 at `fe82cef`, authorized a local
+  merge into `main` (no push) and asked for a Phase 3 design to review before any code.
 
 ## Phase 0: Foundation
 **Status: signed off by the owner on 2026-11-29 and merged into `main`.**
@@ -191,8 +193,8 @@ Known gaps carried forward: Ubuntu untested; the limitations and blockers above.
 Phase 2: see below.
 
 ## Phase 2: Execution engine
-**Status: passed with conditions on 2026-11-30; fixes made, awaiting the owner's check. Not
-signed off, not merged, not pushed.**
+**Status: signed off by the owner on 2026-12-01 and merged into the local `main`. Not
+pushed.**
 Design and plan: `docs/design/phase-2-execution-engine.md`, `docs/design/phase-2-plan.md`.
 Fake programs only. Development is on macOS; Ubuntu is unverified.
 
@@ -252,6 +254,9 @@ run: fresh clone, breakage check.
 
 Blocker for automatic retry logic: the slow start reported as `unavailable` (below).
 
+Owner verification of `fe82cef` (2026-12-01), macOS, Python 3.12.13: 744 tests, ruff lint
+and format, strict mypy and `git diff --check` pass; all three fixes verified.
+
 ### Deferred issues
 - `Start` is still sent after saving the supervisor id fails; the program never runs.
 - A stop signal landing as a supervisor wait returns can report a finished program as
@@ -268,8 +273,11 @@ Blocker for automatic retry logic: the slow start reported as `unavailable` (bel
 See THREAT_MODEL.md. Programs are not confined; a process that leaves its group can escape.
 
 ### Approval
-Owner sign-off: **not yet given**. I-019 to I-022 accepted; I-017 and I-018 accepted in
-principle, conditional on the startup error handling above.
+Owner sign-off: **given 2026-12-01** at `fe82cef`, including implementation choices I-017
+to I-022.
+Known gaps carried forward: Ubuntu untested (including the owner's Dell); the deferred
+issues and limitations above. Live providers and personal data stay behind the isolation
+gate; the ambiguous slow start still blocks automatic retries.
 
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and
