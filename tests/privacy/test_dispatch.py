@@ -22,7 +22,7 @@ from talos.forge.dispatcher import (
 )
 from talos.models import Classification, Purpose, TaskScope, derive_label
 from talos.sentinel.authorizer import DisclosureDeniedError
-from talos.sentinel.grants import GrantStore
+from talos.sentinel.grants import Grants
 from talos.sentinel.policy import ReasonCode
 from tests.builders import CLOUD, CLOUD_2, LOCAL, TELEGRAM, exact, item, label, standing
 from tests.dispatch_world import (
@@ -34,6 +34,7 @@ from tests.dispatch_world import (
     World,
     build,
     make_request,
+    memory_for,
     send,
     wire,
 )
@@ -170,7 +171,7 @@ class Fleet:
     """A separate fake provider behind each processor destination."""
 
     layout: Layout
-    store: GrantStore
+    store: Grants
     providers: dict[str, FakeProvider]
     dispatcher: Dispatcher
 
@@ -183,7 +184,7 @@ class Fleet:
 
 @pytest.fixture
 def fleet(layout: Layout) -> Fleet:
-    store = GrantStore()
+    store = memory_for(layout).grants
     providers = {
         d.destination_id: scenario_provider(Scenario.SUCCESS) for d in (LOCAL, CLOUD, CLOUD_2)
     }

@@ -27,7 +27,11 @@ from tests.fakes.provider import FakeClock, hanging
 from tests.layout import Layout
 
 
-def test_deadline_passing_during_authorization_prevents_the_call(layout: Layout) -> None:
+def test_time_spent_authorizing_and_committing_does_not_count_against_the_deadline(
+    layout: Layout,
+) -> None:
+    """The deadline is read after the attempt is committed (Phase 3 design), so a slow
+    commit cannot leave a spent grant with no call."""
     clock = FakeClock()
 
     def slow_policy_clock() -> datetime:
@@ -37,13 +41,12 @@ def test_deadline_passing_during_authorization_prevents_the_call(layout: Layout)
     world = build(layout, clock=clock, policy_clock=slow_policy_clock)
     content = item(Classification.CONFIDENTIAL)
     world.store.add(exact(content.digest))
-    result = send(world, context=(content,), timeout_seconds=10.0)  # exactly at the deadline
-    assert result.status is ProviderStatus.TIMEOUT
+    result = send(world, context=(content,), timeout_seconds=10.0)
+    assert result.status is ProviderStatus.SUCCESS
     assert result.decision is not None
     assert result.decision.consumed_grant_ids == ("e1",)
-    assert not world.provider.calls
+    assert len(world.provider.calls) == 1
     assert world.store.usable() == ()
-    assert result.events == ()
 
 
 def _spend_time_during(
@@ -233,8 +236,7 @@ def test_concurrent_calls_cannot_share_a_single_use_grant(layout: Layout) -> Non
     world.store.add(exact(content.digest))
 
     async def both() -> list[object]:
-        request = make_request(context=(content,))
-        calls = (world.dispatcher.dispatch(request) for _ in range(2))
+        calls = (world.dispatcher.dispatch(make_request(context=(content,))) for _ in range(2))
         return list(await asyncio.gather(*calls, return_exceptions=True))
 
     outcomes = asyncio.run(both())

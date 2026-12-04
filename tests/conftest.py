@@ -8,6 +8,7 @@ import pytest
 from talos.memory.database import Database
 from talos.memory.grants import SqliteGrantStore
 from talos.sentinel.grants import Grants, GrantStore
+from tests.dispatch_world import close_memory
 from tests.execution_world import execution
 from tests.layout import Layout, make_layout
 from tests.memory_world import FakeClock, StoreFactory
@@ -24,6 +25,12 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     for method in ("connect", "connect_ex", "sendto"):
         monkeypatch.setattr(socket.socket, method, _blocked)
     monkeypatch.setattr(socket, "getaddrinfo", _blocked)
+
+
+@pytest.fixture(autouse=True)
+def _close_memory() -> Iterator[None]:
+    yield
+    close_memory()
 
 
 @pytest.fixture

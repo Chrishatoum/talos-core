@@ -6,12 +6,13 @@ could still call a provider directly.
 """
 
 import asyncio
+import contextlib
 import math
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from talos.errors import DispatchError
+from talos.errors import DispatchError, StateError
 from talos.forge.capacity import CapacityLimiter
 from talos.forge.contract import (
     Provider,
@@ -22,6 +23,7 @@ from talos.forge.contract import (
     Usage,
 )
 from talos.forge.events import EventRecorder
+from talos.forge.journal import AttemptOutcome, DispatchJournal
 from talos.forge.validation import check_failure, check_reply
 from talos.models import (
     ContentItem,
@@ -61,6 +63,8 @@ _TIMEOUT = _Outcome(ProviderStatus.TIMEOUT)
 
 
 class DispatchRequest(StrictModel):
+    task_id: str
+    """The task this attempt belongs to. Every dispatch is recorded against one."""
     destination_id: str
     purpose: Purpose
     scope: TaskScope
@@ -82,6 +86,8 @@ class DispatchResult(StrictModel):
     usage: Usage | None = None
     retry_after_seconds: int | None = None
     decision: Decision | None = None
+    execution_id: str | None = None
+    """The recorded attempt. ``None`` when nothing was attempted or recorded."""
     events: tuple[ProviderEvent, ...] = ()
     dropped_events: int = 0
     destination_held: bool = False
@@ -94,6 +100,10 @@ class Dispatcher:
     A provider that manages processes exposes ``capacity`` and ``destination_id``. The
     limiter must be the dispatcher's own and the id the one it is registered under, or a
     hold it places would be ignored or land on another destination.
+
+    Every attempt is recorded through ``journal``, which must commit to the same storage as
+    the authorizer's grants: the decision, the spending of grants and the new attempt are
+    one transaction, and the provider is called only after it commits.
     """
 
     def __init__(
@@ -101,9 +111,13 @@ class Dispatcher:
         authorizer: DisclosureAuthorizer,
         vault: VaultReader,
         providers: Mapping[str, Provider],
+        journal: DispatchJournal,
         clock: Callable[[], float] = time.monotonic,
         capacity: CapacityLimiter | None = None,
     ) -> None:
+        binding = journal.binding
+        if binding is None or authorizer.grants.binding is not binding:
+            raise DispatchError("grants and the journal must commit to the same database")
         capacity = capacity or CapacityLimiter()
         for destination_id, provider in providers.items():
             destination = authorizer.registry.destination(destination_id)
@@ -120,6 +134,7 @@ class Dispatcher:
         self._vault = vault
         self._providers = dict(providers)
         self._clock = clock
+        self._journal = journal
 
     async def dispatch(self, request: DispatchRequest) -> DispatchResult:
         """Reserve capacity, then load, check and authorize the content and ask once."""
@@ -150,45 +165,78 @@ class Dispatcher:
     ) -> DispatchResult:
         context = self._gather(request)
         items = (request.instruction, *context)
-        deadline = self._clock() + request.timeout_seconds
-        # No suspension point from here to the provider call. A revocation from another
-        # thread can still miss this hand-off; it applies from the next check.
-        decision = self._authorizer.authorize(
-            DisclosureRequest(
-                items=items,
-                destination_id=destination.destination_id,
-                purpose=request.purpose,
-                scope=request.scope,
+
+        def decide() -> Decision:
+            return self._authorizer.authorize(
+                DisclosureRequest(
+                    items=items,
+                    destination_id=destination.destination_id,
+                    purpose=request.purpose,
+                    scope=request.scope,
+                )
             )
-        )
-        if not decision.allowed:
+
+        # One transaction saves the decision, spends any single-use grants and starts the
+        # attempt. If it fails there is no call. A revocation from another thread can still
+        # miss this hand-off; it applies from the next check.
+        authorization = self._journal.begin(request.task_id, destination.destination_id, decide)
+        decision = authorization.decision
+        execution_id = authorization.execution_id
+        if execution_id is None:
             raise DisclosureDeniedError(decision)
-        # The draft's label is fixed before the call, and the provider receives copies,
-        # so nothing it does to them can lower a label.
-        output_label = derive_label([item.label for item in items])
-        recorder = EventRecorder(request.max_output_bytes)
-        provider_request = ProviderRequest(
-            instruction=request.instruction.model_copy(deep=True),
-            context=tuple(item.model_copy(deep=True) for item in context),
-            purpose=request.purpose,
-            max_output_bytes=request.max_output_bytes,
-        )
+        # No suspension point from the commit to the provider call. The deadline is read
+        # after the commit, so a slow commit does not eat the caller's time.
+        deadline = self._clock() + request.timeout_seconds
         try:
-            outcome = await self._call(provider, provider_request, recorder, deadline)
-        finally:
-            events = recorder.finish()  # also when cancellation propagates
+            events: tuple[ProviderEvent, ...] = ()
+            # The draft's label is fixed before the call, and the provider receives copies,
+            # so nothing it does to them can lower a label.
+            output_label = derive_label([item.label for item in items])
+            recorder = EventRecorder(request.max_output_bytes)
+            provider_request = ProviderRequest(
+                instruction=request.instruction.model_copy(deep=True),
+                context=tuple(item.model_copy(deep=True) for item in context),
+                purpose=request.purpose,
+                max_output_bytes=request.max_output_bytes,
+            )
+            try:
+                outcome = await self._call(provider, provider_request, recorder, deadline)
+            finally:
+                events = recorder.finish()  # also when cancellation propagates
+        except BaseException:
+            # Failed, cancelled or shut down between the commit and the outcome: the attempt
+            # may have reached the provider. It is saved as interrupted, never retried.
+            with contextlib.suppress(StateError):
+                self._journal.interrupt(execution_id)
+            raise
+        output = None
         if outcome is None:
             # Too late to call. A grant spent above stays spent.
+            saved = AttemptOutcome(status=ProviderStatus.TIMEOUT)
+            self._journal.finish(execution_id, saved)
             return DispatchResult(
                 status=ProviderStatus.TIMEOUT,
                 destination_id=destination.destination_id,
                 vendor=destination.vendor,
                 decision=decision,
+                execution_id=execution_id,
                 destination_held=self._capacity.is_held(destination.destination_id),
             )
-        output = None
         if outcome.content is not None:
             output = ContentItem(label=output_label, content=outcome.content)
+        # If saving fails the error propagates and no draft is returned. The attempt stays
+        # ``calling`` and the grant stays spent; the next start marks it interrupted.
+        self._journal.finish(
+            execution_id,
+            AttemptOutcome(
+                status=outcome.status,
+                events=events,
+                dropped_events=recorder.dropped,
+                usage=outcome.usage,
+                retry_after_seconds=outcome.retry_after_seconds,
+                output=output,
+            ),
+        )
         return DispatchResult(
             status=outcome.status,
             destination_id=destination.destination_id,
@@ -197,6 +245,7 @@ class Dispatcher:
             usage=outcome.usage,
             retry_after_seconds=outcome.retry_after_seconds,
             decision=decision,
+            execution_id=execution_id,
             events=events,
             dropped_events=recorder.dropped,
             destination_held=self._capacity.is_held(destination.destination_id),
