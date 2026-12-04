@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from talos import files
 from talos.errors import LedgerError
 from talos.forge import ledger as ledger_module
 from talos.forge.capacity import CapacityLimiter
@@ -294,7 +295,7 @@ def test_release_reports_a_completion_that_could_not_be_logged(
     ledger: RunLedger, state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     record = released(ledger, ledger.create(DESTINATION))
-    real = ledger_module._write_all
+    real = files.write_all
     writes: list[bytes] = []
 
     def second_fails(descriptor: int, data: bytes) -> None:
@@ -303,7 +304,7 @@ def test_release_reports_a_completion_that_could_not_be_logged(
             raise OSError
         real(descriptor, data)
 
-    monkeypatch.setattr(ledger_module, "_write_all", second_fails)
+    monkeypatch.setattr(ledger_module, "write_all", second_fails)
     with pytest.raises(LedgerError, match="was released, but"):
         ledger.release(record.run_id, probe=lambda pgid: GroupState.GONE)
     assert ledger.records() == ()

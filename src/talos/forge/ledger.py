@@ -22,6 +22,7 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, Field, StringConstraints, ValidationError
 
 from talos.errors import LedgerError
+from talos.files import ensure_private_directory, sync_directory, write_all
 from talos.forge.processes import GroupState, probe_group
 from talos.models import Name, StrictModel
 
@@ -49,20 +50,8 @@ class RunRecord(StrictModel):
 
 
 def _private_directory(path: Path) -> None:
-    with contextlib.suppress(FileExistsError):
-        path.mkdir(mode=0o700)
-        path.chmod(0o700)
-    info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+    if not ensure_private_directory(path):
         raise LedgerError("a run directory must be a private directory owned by this user")
-
-
-def _sync_directory(path: Path) -> None:
-    descriptor = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
 
 
 def _restore_owner_access(directory: Path) -> None:
@@ -93,12 +82,6 @@ def _remove_tree(path: Path) -> None:
         # A program may leave directories it made unwritable, as some build caches do.
         _restore_owner_access(path)
         shutil.rmtree(path)
-
-
-def _write_all(descriptor: int, data: bytes) -> None:
-    while data:
-        data = data[os.write(descriptor, data) :]
-    os.fsync(descriptor)
 
 
 def _read_record(path: Path) -> RunRecord:
@@ -226,7 +209,7 @@ class RunLedger:
     def _remove_record(self, run_id: str) -> None:
         try:
             (self._runs / f"{run_id}.json").unlink(missing_ok=True)
-            _sync_directory(self._runs)
+            sync_directory(self._runs)
         except OSError:
             raise LedgerError("a run record could not be removed") from None
         self._records.pop(run_id, None)
@@ -282,7 +265,7 @@ class RunLedger:
         flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
         descriptor = os.open(self._runs / _LOG, flags, 0o600)
         try:
-            _write_all(descriptor, json.dumps(entry).encode("ascii") + b"\n")
+            write_all(descriptor, json.dumps(entry).encode("ascii") + b"\n")
         finally:
             os.close(descriptor)
 
@@ -294,13 +277,13 @@ class RunLedger:
         try:
             descriptor = os.open(temporary, flags, 0o600)
             try:
-                _write_all(descriptor, record.model_dump_json().encode("utf-8"))
+                write_all(descriptor, record.model_dump_json().encode("utf-8"))
             finally:
                 os.close(descriptor)
             temporary.replace(target)
             # The record exists from here, even if the next step fails.
             self._records[record.run_id] = record
-            _sync_directory(self._runs)
+            sync_directory(self._runs)
         except OSError:
             with contextlib.suppress(OSError):
                 temporary.unlink(missing_ok=True)
