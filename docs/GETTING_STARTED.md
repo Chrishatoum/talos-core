@@ -20,6 +20,28 @@ Read README.md, CLAUDE.md and every file in docs/. Implement Phase 0 only. Secur
 
 Only one GitHub repository is needed: talos-core. Do not create a remote talos-vault or separate dashboard repository.
 
+## Durable state
+TALOS keeps goals, tasks, attempts, decisions and disclosure grants in a SQLite database
+under the state root (`memory/talos.db`), with task text and drafts as private files in
+`memory/content/`. These commands need TALOS stopped (they refuse while it holds the lock)
+and take `--config <config>`. None starts work or creates a grant.
+
+- `python -m talos state check` prints the schema version, pending migrations, integrity
+  problems and any damaged content digests, and exits 1 on a problem or damage. It creates
+  and changes nothing.
+- `python -m talos state list` first marks unfinished attempts interrupted, then lists
+  unfinished and interrupted tasks (ids and states only). An interrupted attempt may or
+  may not have run and read its input. Nothing resumes it.
+- `python -m talos state purge` removes content 30 days and history 180 days after a goal has
+  ended (every task has a draft, failed or was cancelled). Goals with unfinished or
+  interrupted tasks are never removed, and neither are spent or revoked grant ids. Deleted
+  content is not securely erased.
+- `python -m talos grants revoke-all` revokes every usable grant. Do this after restoring any
+  older copy of the state.
+
+If the database is damaged or missing beside leftover files, TALOS stops and repairs nothing:
+restore from your own copy, or move the leftovers aside deliberately.
+
 ## Releasing a held run
 TALOS holds a destination when it cannot prove that a run's processes are gone: it then
 refuses work for it as `busy`, also after a restart. Nothing releases it automatically, and

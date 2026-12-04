@@ -27,14 +27,14 @@ talos-core/
     config.py
     models.py
     errors.py
-    __main__.py  # check-config, runs
+    __main__.py  # check-config, runs, state, grants
     service.py   # Later: application service
     atlas/       # Planning
     nexus/       # Scheduling and routing
     forge/       # Provider adapters and execution
     council/     # Validation and independent review
     sentinel/    # Policy and privacy gateway
-    memory/      # Persistence
+    memory/      # Persistence: database, content files, records, grants, journal, recovery, retention
     gate/        # Human approval
     command/     # Telegram and future web interface
     pulse/       # Telemetry
@@ -61,7 +61,7 @@ talos-core/
 - Provider state: configured capabilities, supported output formats, authentication state, concurrency, cooldown, last observed availability, estimated usage and confidence.
 
 ### Persistence
-SQLite with migrations, foreign keys, WAL and bounded transactions. Tables: goals, tasks, dependencies, executions, execution_events, artifacts, verifications, disclosure_grants, policy_decisions, review_approvals, provider_observations. An external action table is added only if such actions are ever designed. Keep API keys and private raw logs out of the DB. Use UTC timestamps; display local timezone (Europe/Zurich). Distinguish process lifecycle from task correctness. Reconcile interrupted runs on restart, never silently repeat consequential actions.
+SQLite with migrations, foreign keys, WAL and bounded transactions. Built in Phase 3 (standard library `sqlite3`, hand-written SQL migrations): content, goals, tasks, dependencies, grants, decisions (with their digests and grants), executions, execution_events, artifacts (with their inputs) and observations. `verifications` and `review_approvals` arrive with the phases that define their rules (D-027). Every column is typed with checks on closed values and there is no free-text column; task text and drafts are private files named by digest beside the database (D-025). Only `memory/database.py` imports `sqlite3`, and `sentinel` and `forge` depend on interfaces (`Grants`, `DispatchJournal`), not on `memory`. The dispatcher records every attempt: the disclosure decision, the spending of grants and the new attempt commit in one transaction before the provider is called (D-024, D-028). A restart marks every unfinished attempt interrupted and never runs anything again. Retention is 30 days for content and 180 days for history after a goal ends, by owner command only (D-026). An external action table is added only if such actions are ever designed. Keep API keys and private raw logs out of the DB. Use UTC timestamps; display local timezone (Europe/Zurich). Distinguish process lifecycle from task correctness. Reconcile interrupted runs on restart, never silently repeat consequential actions.
 
 ### Routing
 Use deterministic policy and capability matching, not an extra LLM call for every route. Exclude unavailable, unauthorized, unqualified, rate-limited or saturated providers and any provider that produced the artifact being independently reviewed. Prefer suitable capacity and reliability; unknown quota is unknown, not zero or full. Quota observations are advisory unless officially authoritative. Stable tie-breaking, clear reasons and bounded retries. Pause when no eligible provider is available. Do not treat rate limits as an invitation to circumvent provider policy.
@@ -77,7 +77,7 @@ The storage contract and classifications in SAFETY.md are normative. A trusted p
 
 
 ### Implementation status
-Phase 0 implements the labels, policy, in-memory disclosure grants, storage root checks, configuration and vault reading. Phase 1 adds the provider contract and dispatcher. Phase 2 adds the execution engine in `forge/`: the dispatcher reserves capacity, an executor records each run and starts a supervisor, and the supervisor owns one process group; capacity returns only on evidence of cleanup. Only fake providers and a fake program exercise it; no real adapter exists. All of this runs inside one process and are not operating-system isolation. See THREAT_MODEL.md and PROGRESS.md.
+Phase 0 implements the labels, policy, disclosure grants (in memory; durable since Phase 3), storage root checks, configuration and vault reading. Phase 1 adds the provider contract and dispatcher. Phase 3 adds durable memory in `memory/` (see Persistence). Phase 2 adds the execution engine in `forge/`: the dispatcher reserves capacity, an executor records each run and starts a supervisor, and the supervisor owns one process group; capacity returns only on evidence of cleanup. Only fake providers and a fake program exercise it; no real adapter exists. All of this runs inside one process and are not operating-system isolation. See THREAT_MODEL.md and PROGRESS.md.
 
 ## Branding and deployment model
 

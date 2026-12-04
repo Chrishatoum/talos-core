@@ -88,3 +88,16 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | D-027 | Only tables Phase 3 writes are created; verification and review approval tables arrive with their phases. | Their rules are not designed yet. |
 | D-028 | The grant store and the dispatch journal must share one database; the dispatcher refuses any other wiring. | Spending a grant and recording the attempt must commit together. |
 | D-029 | If saving an outcome fails, the attempt stays `calling` and the grant stays spent; restart reconciliation marks it interrupted. No draft is returned. | A failed save must not look like a clean result or free a grant. |
+
+## Implementation choices made during Phase 3 (awaiting owner review)
+
+| ID | Choice | Rationale |
+|---|---|---|
+| I-023 | The deadline is read after the attempt is committed. The Phase 2 test that expected a timeout when authorization used the whole deadline now expects the call to go ahead. | The design says so; a slow commit must not leave a spent grant with no call. The caller's timeout no longer bounds authorization time. |
+| I-024 | Grants and the journal each expose `binding`; the dispatcher raises `DispatchError` unless both are the same database. | Enforces D-028 at construction instead of by convention. |
+| I-025 | `begin` refuses a task that is unknown, not pending, out of attempts or whose content is missing or altered before it asks for a decision. | Nothing is spent for work that cannot run. |
+| I-026 | Startup removes unfinished and unreferenced content files, then marks every `calling` attempt and every `running` task interrupted in one transaction. Damaged content is reported, never deleted. | A crash leaves orphans; a damaged file may be the only evidence. |
+| I-027 | Purge marks content removed before deleting files and reports the files it deleted. Rerunning after a failure completes it. | Interrupted purges never show as damage. |
+| I-028 | `state check` opens without creating or migrating anything, reports pending migrations without treating them as a failure, and exits 1 on integrity problems or damaged content. The other state commands migrate and reconcile first. | A check must be safe on any state. |
+| I-029 | The in-memory grant store refuses a repeated id in one `consume` call instead of failing halfway. | Found by the new all-or-nothing test; the durable store behaves the same. |
+| I-030 | `make_request` in tests creates a fresh pending task when none is given, in a module-level active test database. | Existing dispatcher tests keep their shape. |

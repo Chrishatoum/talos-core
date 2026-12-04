@@ -99,8 +99,9 @@ with `pytest`, `ruff check .`, `ruff format --check .` and `mypy` all passing.
 ```python
 class Database:
     @classmethod
-    def open(cls, state_root: Path, *, migrate: bool = True,
-             migrations: Path = MIGRATIONS) -> "Database": ...
+    def open(
+        cls, state_root: Path, *, migrate: bool = True, migrations: Path = MIGRATIONS
+    ) -> "Database": ...
     def transaction(self) -> AbstractContextManager[None]: ...
     def execute(self, sql: str, parameters: Sequence[object] = ()) -> int: ...  # rows changed
     def query(self, sql: str, parameters: Sequence[object] = ()) -> list[tuple[object, ...]]: ...
@@ -111,7 +112,8 @@ class Database:
     def pending(self) -> int: ...
     def close(self) -> None: ...
 
-class ConflictError(StateError): ...   # a constraint refused the change
+
+class ConflictError(StateError): ...  # a constraint refused the change
 ```
 - Paths: `<state>/memory/lock`, `<state>/memory/talos.db`, `<state>/memory/content/`.
 - Transactions use `BEGIN IMMEDIATE`, are guarded by an `RLock`
@@ -256,14 +258,17 @@ class AttemptOutcome:
     retry_after_seconds: int | None = None
     output: ContentItem | None = None
 
+
 @dataclass(frozen=True)
 class Authorization:
     decision: Decision
-    execution_id: str | None   # None when denied
+    execution_id: str | None  # None when denied
+
 
 class DispatchJournal(Protocol):
-    def begin(self, task_id: str, destination_id: str,
-              decide: Callable[[], Decision]) -> Authorization: ...
+    def begin(
+        self, task_id: str, destination_id: str, decide: Callable[[], Decision]
+    ) -> Authorization: ...
     def finish(self, execution_id: str, outcome: AttemptOutcome) -> None: ...
     def interrupt(self, execution_id: str) -> None: ...
 ```

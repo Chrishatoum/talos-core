@@ -1,4 +1,4 @@
-# Threat model (Phases 0 to 2)
+# Threat model (Phases 0 to 3)
 
 ## Assets
 Vault documents; credentials; runtime state; policy and configuration; the integrity of
@@ -25,7 +25,14 @@ isolation.
 | Restricted, unclassified or secret data sent to cloud | Enforced | Policy floors; no grant overrides them. |
 | Data sent to an unregistered or disabled destination | Enforced | Deny by default. |
 | Cross-domain access by a task | Enforced | Task domain scope. |
-| Over-broad, expired, revoked or replayed approval | Enforced in memory | Exact scoping, expiry, single use, no id reuse. |
+| Over-broad, expired, revoked or replayed approval | Enforced | Exact scoping, expiry, single use, no id reuse, also across restarts: spent and revoked ids are kept for good. |
+| A provider called without a saved record | Enforced on the dispatcher route | The decision, grant spending and attempt commit in one transaction first; if the commit fails there is no call. The dispatcher refuses grants and a journal that do not share one database. |
+| Anything running again after a crash | Enforced | Restart marks unfinished attempts interrupted; there is no resume command and no grant is returned. |
+| Content or error text in the database | Enforced by schema | Typed columns, checks on closed values, no free-text column; a synthetic-marker test searches the database, WAL and shared-memory files. |
+| A damaged or missing database silently replaced | Enforced | Integrity and foreign key checks at startup; a missing database beside leftover files is refused; nothing is repaired. |
+| Changed or missing content files | Enforced | Digest verified on every read; the work that needs them is blocked and the files are reported, never deleted. |
+| Grants revived or created by editing the database | **Open** | Anything running as your user can edit the database. The isolation gate must show that workers cannot reach the state root. |
+| Restoring an older database copy | **Open** | Revives grants spent since the copy. Phase 8 must revoke all grants on any restore. |
 | Content changed after approval | Enforced | Digest of the bytes actually delivered. |
 | Content reaching a provider unchecked | Enforced on the dispatcher route only | Every item, including the instruction, is authorized together; no unlabelled text field. |
 | Malformed or hostile provider replies and events | Enforced | Exact types and ranges; exception messages never read; bounded events. |
@@ -84,5 +91,14 @@ isolation.
 - Decisions include content digests, which could confirm guesses about very short content.
   Treat decision records as private.
 - Expiry relies on the system clock. Standing grants have no maximum lifetime.
-- Decisions are returned to the caller and not yet recorded.
+- Decisions are now recorded with their content digests and grant ids. Treat the database as private; digests can confirm guesses about very short content.
+- The database and content files are not encrypted by TALOS, and purged content is deleted, not securely erased: copies may remain on disk or in backups.
+- Restoring an older database also makes startup delete content files that its rows do not know (files without a row are removed at startup).
+- A cancelled attempt is saved as interrupted whether the caller or a shutdown cancelled it. It may have reached the provider; a spent grant stays spent.
+- If saving an outcome fails the caller gets an error and no draft; the task shows `running` and the attempt `calling` until the next start marks them interrupted.
+- A task gets one attempt (Phase 4 adds retries). An interrupted task and its goal stay until Phase 4 can resolve them, so they are never purged.
+- The deadline now starts after the attempt is committed: time spent authorizing and committing does not count against it.
+- One TALOS process at a time (a lock). Owner commands need TALOS stopped. Writes briefly block the event loop; the integrity check at startup reads the whole database.
+- `fullfsync` helps on macOS; durability on the owner's Ubuntu machine is unverified.
+- A malformed row that passes the checks (for example an unparseable time) makes the grant store or records raise; a row that breaks a check stops startup.
 - The contents of memory (payloads) are not wiped.
