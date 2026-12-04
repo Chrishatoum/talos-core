@@ -77,3 +77,14 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | I-020 | An unconfirmed run is `provider_error` even if the program succeeded, and its output is discarded. A deadline still reports `timeout`, with `destination_held`. | Fail closed and make the hold visible. |
 | I-021 | If a record cannot be saved before go, the run is stopped without running the program. | The group of a running program is always recorded. |
 | I-022 | `runs list` exits 1 when any record is unreadable. Unreadable records and `released` records without a group id have no release command. | No override (D-023). |
+
+## Owner-approved, 2026-12-01 (Phase 3 design)
+
+| ID | Decision | Rationale |
+|---|---|---|
+| D-024 | Unused disclosure grants survive a restart; spending is committed before the call. Supersedes I-003. | Phase 6 needs approvals that survive. The database becomes a source of permission, acceptable only while the isolation gate blocks live use. |
+| D-025 | Task text and drafts are private files named by digest; the database holds metadata only. | Content can be removed separately and does not linger in database pages. |
+| D-026 | Content is kept 30 days and history 180 days after a goal ends, removed only by an owner command. Unfinished goals and grant ids are kept. | Nothing disappears on its own, and ids cannot be reused. |
+| D-027 | Only tables Phase 3 writes are created; verification and review approval tables arrive with their phases. | Their rules are not designed yet. |
+| D-028 | The grant store and the dispatch journal must share one database; the dispatcher refuses any other wiring. | Spending a grant and recording the attempt must commit together. |
+| D-029 | If saving an outcome fails, the attempt stays `calling` and the grant stays spent; restart reconciliation marks it interrupted. No draft is returned. | A failed save must not look like a clean result or free a grant. |

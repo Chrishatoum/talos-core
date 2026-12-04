@@ -17,6 +17,7 @@ A named milestone with its own design and approval. It may be scheduled after an
 Acceptance: each control demonstrated on the target host, and the owner's approval recorded. A demonstration on a development machine does not count for the target host.
 
 ## Phase 3 — Durable persistence
+Verification and review approval tables arrive with Phases 5 and 6 (D-027).
 Implement schema and migrations from ARCHITECTURE.md, transaction-safe state changes, immutable artifact metadata and redacted history. Reconcile unfinished work after restart. Store observed provider usage and cooldowns separately from estimates. Minimize stored text and test redaction and retention.
 Acceptance: migration, restart, integrity and interrupted-task tests; no duplicate execution records from repeated events; unknown usage remains unknown.
 

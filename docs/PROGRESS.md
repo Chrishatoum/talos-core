@@ -279,6 +279,13 @@ Known gaps carried forward: Ubuntu untested (including the owner's Dell); the de
 issues and limitations above. Live providers and personal data stay behind the isolation
 gate; the ambiguous slow start still blocks automatic retries.
 
+## Phase 3: Durable persistence
+**Status: design approved on 2026-12-01 (D-024 to D-027); plan approved by the owner on
+2026-12-04 with two clarifications (shared transaction enforced at wiring; a failed outcome
+save leaves the attempt `calling`, never `interrupted`) and choices P1 to P5 accepted.
+Implementation on branch `phase-3`, one session, one final reviewer. Synthetic data and fake
+workers only.** `docs/design/phase-3-durable-memory.md`, `docs/design/phase-3-plan.md`.
+
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and
 personal data stay disabled until OS isolation, filesystem and egress restrictions,
