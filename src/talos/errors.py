@@ -31,3 +31,11 @@ class ProtocolError(TalosError):
 
 class LedgerError(TalosError):
     """A run record could not be read, written or released."""
+
+
+class StateError(TalosError):
+    """The state database or its content files are unusable. Messages carry no values."""
+
+
+class ConflictError(StateError):
+    """A constraint refused the change, for example a repeated id or a different second value."""

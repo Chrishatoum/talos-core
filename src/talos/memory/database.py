@@ -1,0 +1,301 @@
+"""The state database: open, lock, migrate, transactions and integrity checks.
+
+This is the only module that imports ``sqlite3``. Errors carry fixed messages and are raised
+``from None`` so that no stored value can reach an exception, a log or a traceback.
+A damaged, unknown or partly missing database stops TALOS: nothing is repaired or recreated.
+"""
+
+import contextlib
+import fcntl
+import hashlib
+import os
+import re
+import sqlite3
+import threading
+from collections.abc import Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+from talos.errors import ConflictError, StateError
+from talos.files import ensure_private_directory
+
+MIGRATIONS = Path(__file__).parent / "migrations"
+MINIMUM_SQLITE = (3, 37, 0)
+_FILE_NAME = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
+_SETTINGS = (
+    "PRAGMA journal_mode=WAL",
+    "PRAGMA foreign_keys=ON",
+    "PRAGMA synchronous=FULL",
+    "PRAGMA fullfsync=ON",
+    "PRAGMA checkpoint_fullfsync=ON",
+    "PRAGMA secure_delete=ON",
+)
+_SIDECARS = ("-wal", "-shm", "-journal")
+
+
+def _migration_files(directory: Path) -> list[tuple[int, str, str]]:
+    """(version, checksum, sql) in order. Raises if numbering has a gap."""
+    found: list[tuple[int, str, str]] = []
+    try:
+        names = sorted(p.name for p in directory.iterdir())
+        for name in names:
+            match = _FILE_NAME.match(name)
+            if match is None:
+                continue
+            data = (directory / name).read_bytes()
+            found.append((int(match.group(1)), hashlib.sha256(data).hexdigest(), data.decode()))
+    except (OSError, UnicodeDecodeError):
+        raise StateError("the migrations could not be read") from None
+    if [v for v, _, _ in found] != list(range(1, len(found) + 1)):
+        raise StateError("the migrations are not numbered without gaps")
+    return found
+
+
+def _statements(sql: str) -> Iterator[str]:
+    pending = ""
+    for line in sql.splitlines(keepends=True):
+        pending += line
+        if sqlite3.complete_statement(pending):
+            if pending.strip():
+                yield pending
+            pending = ""
+    if pending.strip() and not all(
+        part.strip().startswith("--") or not part.strip() for part in pending.splitlines()
+    ):
+        raise StateError("a migration ends inside a statement")
+
+
+class Database:
+    """One open state database, exclusively owned by this process. Use ``open``."""
+
+    def __init__(
+        self, connection: sqlite3.Connection, lock: int, migrations: list[tuple[int, str, str]]
+    ) -> None:
+        self._connection: sqlite3.Connection | None = connection
+        self._lock: int | None = lock
+        self._files = migrations
+        self._guard = threading.RLock()
+        self._depth = 0
+        self._poisoned = False
+        self._version = 0
+        self._applied = 0
+
+    @classmethod
+    def open(
+        cls, state_root: Path, *, migrate: bool = True, migrations: Path = MIGRATIONS
+    ) -> "Database":
+        if sqlite3.sqlite_version_info < MINIMUM_SQLITE:
+            raise StateError("SQLite 3.37 or newer is required")
+        files = _migration_files(migrations)
+        base = state_root / "memory"
+        path = base / "talos.db"
+        try:
+            if migrate:
+                if not ensure_private_directory(base) or not ensure_private_directory(
+                    base / "content"
+                ):
+                    raise StateError("the state directory must be private and owned by this user")
+            elif not base.is_dir() or not path.is_file():
+                raise StateError("there is no state database")
+            flags = os.O_RDWR | os.O_NOFOLLOW | (os.O_CREAT if migrate else 0)
+            lock = os.open(base / "lock", flags, 0o600)
+        except OSError:
+            raise StateError("the state database could not be opened") from None
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(lock)
+            raise StateError("another TALOS process holds the state database") from None
+        connection: sqlite3.Connection | None = None
+        try:
+            existed = path.exists()
+            if migrate and not existed:
+                cls._refuse_leftovers(base, path, existed=False)
+                descriptor = os.open(
+                    path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+                )
+                os.close(descriptor)
+            connection = sqlite3.connect(
+                f"file:{path.as_posix().replace('?', '%3f').replace('#', '%23')}?mode=rw",
+                uri=True,
+                isolation_level=None,
+                check_same_thread=False,
+            )
+            database = cls(connection, lock, files)
+            database._start(base, path, migrate=migrate, existed=existed)
+        except BaseException as error:
+            if connection is not None:
+                with contextlib.suppress(sqlite3.Error):
+                    connection.close()
+            os.close(lock)
+            if isinstance(error, sqlite3.Error):
+                raise StateError("the state database could not be opened") from None
+            raise
+        return database
+
+    @staticmethod
+    def _refuse_leftovers(base: Path, path: Path, *, existed: bool) -> None:
+        """A database that is empty or missing must not be set up beside what it once held."""
+        try:
+            content = any((base / "content").iterdir())
+            sidecars = not existed and any(
+                path.with_name(path.name + suffix).exists() for suffix in _SIDECARS
+            )
+        except OSError:
+            raise StateError("the state directory could not be inspected") from None
+        if content or sidecars:
+            raise StateError("the state database is missing but its files remain")
+
+    def _start(self, base: Path, path: Path, *, migrate: bool, existed: bool) -> None:
+        connection = self._conn()
+        for setting in _SETTINGS:
+            connection.execute(setting).fetchall()
+        applied = self._applied_migrations()
+        if not applied and migrate and existed:
+            self._refuse_leftovers(base, path, existed=True)
+        newest = len(self._files)
+        if [v for v, _ in applied] != list(range(1, len(applied) + 1)):
+            raise StateError("the applied migrations are not numbered without gaps")
+        if len(applied) > newest:
+            raise StateError("the state database is newer than this TALOS")
+        for version, checksum in applied:
+            if self._files[version - 1][1] != checksum:
+                raise StateError("an applied migration has changed")
+        if migrate:
+            for version, checksum, sql in self._files[len(applied) :]:
+                self._apply(version, checksum, sql)
+            applied = self._applied_migrations()
+        elif not applied:
+            raise StateError("there is no state database")
+        self._version = len(applied)
+        self._applied = len(applied)
+        if self.problems():
+            raise StateError("the state database failed its integrity check")
+
+    def _applied_migrations(self) -> list[tuple[int, str]]:
+        connection = self._conn()
+        table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+        ).fetchone()
+        if table is None:
+            return []
+        rows = connection.execute(
+            "SELECT version, checksum FROM schema_migrations ORDER BY version"
+        ).fetchall()
+        return [(int(v), str(c)) for v, c in rows]
+
+    def _apply(self, version: int, checksum: str, sql: str) -> None:
+        with self.transaction():
+            self.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                "version INTEGER PRIMARY KEY CHECK (version >= 1), "
+                "checksum TEXT NOT NULL CHECK (length(checksum) = 64), "
+                "applied_at TEXT NOT NULL) STRICT"
+            )
+            for statement in _statements(sql):
+                self.execute(statement)
+            self.execute(
+                "INSERT INTO schema_migrations (version, checksum, applied_at) VALUES (?, ?, ?)",
+                (version, checksum, datetime.now(UTC).isoformat()),
+            )
+
+    @property
+    def version(self) -> int:
+        """The newest applied migration."""
+        return self._version
+
+    @property
+    def pending(self) -> int:
+        """Migrations this TALOS knows that the database has not applied."""
+        return len(self._files) - self._applied
+
+    def _conn(self) -> sqlite3.Connection:
+        if self._connection is None:
+            raise StateError("the state database is closed")
+        return self._connection
+
+    @contextmanager
+    def _translated(self) -> Iterator[None]:
+        try:
+            yield
+        except sqlite3.IntegrityError:
+            raise ConflictError("the state database refused the change") from None
+        except sqlite3.Error:
+            raise StateError("the state database failed") from None
+
+    def transaction(self) -> AbstractContextManager[None]:
+        return self._transaction()
+
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        with self._guard:
+            connection = self._conn()
+            outermost = self._depth == 0
+            if outermost:
+                self._poisoned = False
+                with self._translated():
+                    connection.execute("BEGIN IMMEDIATE")
+            self._depth += 1
+            try:
+                yield
+            except BaseException:
+                self._poisoned = True
+                self._depth -= 1
+                if outermost:
+                    self._rollback(connection)
+                raise
+            self._depth -= 1
+            if not outermost:
+                return
+            if self._poisoned:
+                self._rollback(connection)
+                raise StateError("a failed step cancelled the whole transaction")
+            try:
+                with self._translated():
+                    self._commit(connection)
+            except BaseException:
+                self._rollback(connection)
+                raise
+
+    def _commit(self, connection: sqlite3.Connection) -> None:
+        connection.execute("COMMIT")
+
+    @staticmethod
+    def _rollback(connection: sqlite3.Connection) -> None:
+        with contextlib.suppress(sqlite3.Error):
+            connection.execute("ROLLBACK")
+
+    def execute(self, sql: str, parameters: Sequence[object] = ()) -> int:
+        """Run one write inside a transaction. Returns the rows changed."""
+        with self._guard:
+            if self._depth == 0:
+                raise StateError("a write needs a transaction")
+            with self._translated():
+                return self._conn().execute(sql, tuple(parameters)).rowcount
+
+    def query(self, sql: str, parameters: Sequence[object] = ()) -> list[tuple[object, ...]]:
+        with self._guard, self._translated():
+            return self._conn().execute(sql, tuple(parameters)).fetchall()
+
+    def problems(self) -> tuple[str, ...]:
+        """Fixed descriptions of what the integrity and reference checks found."""
+        found: list[str] = []
+        with self._guard, self._translated():
+            connection = self._conn()
+            rows = connection.execute("PRAGMA integrity_check").fetchall()
+            if rows != [("ok",)]:
+                found.append("the database file is damaged")
+            if connection.execute("PRAGMA foreign_key_check").fetchall():
+                found.append("a record refers to one that does not exist")
+        return tuple(found)
+
+    def close(self) -> None:
+        with self._guard:
+            connection, self._connection = self._connection, None
+            lock, self._lock = self._lock, None
+        if connection is not None:
+            with contextlib.suppress(sqlite3.Error):
+                connection.close()
+        if lock is not None:
+            os.close(lock)

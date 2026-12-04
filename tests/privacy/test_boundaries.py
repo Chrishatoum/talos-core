@@ -112,6 +112,10 @@ def subprocess_importers(sources: Sources) -> set[str]:
     return {n for n, t in sources if n not in allowed and "subprocess" in imports(t)}
 
 
+def sqlite_importers(sources: Sources) -> set[str]:
+    return {n for n, t in sources if n != "database.py" and "sqlite3" in imports(t)}
+
+
 PROCESS_STARTERS = {"fork", "forkpty", "popen", "posix_spawn", "posix_spawnp", "system"}
 
 
@@ -170,6 +174,8 @@ def third_party_in_standalone(sources: Sources) -> set[str]:
 Rule = Callable[[Sources], set[str]]
 VIOLATIONS: list[tuple[Rule, str, str]] = [
     (subprocess_importers, "ledger.py", "import subprocess"),
+    (sqlite_importers, "records.py", "import sqlite3"),
+    (sqlite_importers, "ledger.py", "from sqlite3 import connect"),
     (program_replacers, "ledger.py", "import os\nos.execv('/x', [])"),
     (program_replacers, "executor.py", "import os\nos.execve('/x', [], {})"),
     (program_replacers, "supervisor.py", "import os\nos.fork()"),
@@ -201,3 +207,11 @@ def test_application_respects_process_boundaries(rule: Rule) -> None:
 )
 def test_boundary_rule_detects_a_violation(rule: Rule, name: str, source: str) -> None:
     assert rule([(name, ast.parse(source))]) == {name}
+
+
+def test_sentinel_and_forge_do_not_import_memory() -> None:
+    for package in ("sentinel", "forge"):
+        for path, tree in trees(SRC / package):
+            assert not any(
+                m == "talos.memory" or m.startswith("talos.memory.") for m in imports(tree)
+            ), path
