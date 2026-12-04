@@ -9,6 +9,8 @@ from pathlib import Path
 
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
+from talos.memory.grants import SqliteGrantStore
+from talos.memory.journal import SqliteJournal
 from talos.memory.records import Goal, Records, Task
 from talos.models import Classification, ContentLabel
 from talos.sentinel.grants import Grants
@@ -75,6 +77,8 @@ class MemoryWorld:
     database: Database
     content: ContentStore
     records: Records
+    grants: SqliteGrantStore
+    journal: SqliteJournal
     clock: FakeClock
 
     def goal_with_task(self, **task_overrides: object) -> tuple[Goal, Task]:
@@ -90,7 +94,15 @@ def build_world(state: Path, clock: FakeClock | None = None) -> MemoryWorld:
     state.mkdir(mode=0o700, exist_ok=True)
     database = Database.open(state)
     content = ContentStore(state / "memory" / "content")
-    return MemoryWorld(state, database, content, Records(database, content, clock), clock)
+    return MemoryWorld(
+        state,
+        database,
+        content,
+        Records(database, content, clock),
+        SqliteGrantStore(database, clock),
+        SqliteJournal(database, content, clock),
+        clock,
+    )
 
 
 @contextmanager

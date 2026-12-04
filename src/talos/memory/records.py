@@ -1,5 +1,6 @@
 """Goals, tasks and dependencies. Text lives in content files; rows hold ids and digests."""
 
+import secrets
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated
@@ -48,6 +49,10 @@ class Unfinished(StrictModel):
     goal_id: Identifier
     task_id: Identifier
     state: TaskState
+
+
+def new_identifier() -> str:
+    return secrets.token_hex(16)
 
 
 def label_columns(label: ContentLabel) -> tuple[str | None, str, str]:
