@@ -142,7 +142,7 @@ def build(
 
 def make_request(**overrides: Any) -> DispatchRequest:
     values: dict[str, Any] = {
-        "task_id": new_task(),
+        "task_id": overrides.get("task_id") or new_task(),
         "destination_id": CLOUD.destination_id,
         "purpose": Purpose.EXECUTION,
         "scope": ALL_DOMAINS,
