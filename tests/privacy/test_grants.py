@@ -7,12 +7,13 @@ from pydantic import ValidationError
 from talos.errors import GrantError
 from talos.models import Classification
 from talos.sentinel.authorizer import DisclosureAuthorizer
-from talos.sentinel.grants import GrantStore, StandingGrant
+from talos.sentinel.grants import Grants, StandingGrant
 from talos.sentinel.policy import ReasonCode
 from tests.builders import LATER, NOW, REGISTRY, exact, item, request, standing
+from tests.memory_world import StoreFactory
 
 
-def authorizer(store: GrantStore, now: datetime = NOW) -> DisclosureAuthorizer:
+def authorizer(store: Grants, now: datetime = NOW) -> DisclosureAuthorizer:
     return DisclosureAuthorizer(REGISTRY, store, clock=lambda: now)
 
 
@@ -42,48 +43,48 @@ def test_exact_grant_requires_a_sha256_digest(digest: str) -> None:
         exact(digest)
 
 
-def test_store_accepts_only_disclosure_grants() -> None:
+def test_store_accepts_only_disclosure_grants(new_store: StoreFactory) -> None:
     class ReviewApproval:
         grant_id = "r1"
 
     class Subclass(StandingGrant):
         pass
 
-    store = GrantStore()
+    store = new_store()
     for impostor in (ReviewApproval(), Subclass.model_validate(dict(standing())), "approved"):
         with pytest.raises(GrantError):
             store.add(impostor)  # type: ignore[arg-type]
 
 
-def test_exact_grant_is_single_use() -> None:
+def test_exact_grant_is_single_use(new_store: StoreFactory) -> None:
     content = item(Classification.CONFIDENTIAL)
-    store = GrantStore()
+    store = new_store()
     store.add(exact(content.digest))
     gate = authorizer(store)
     assert gate.authorize(request(content)).allowed
     assert gate.authorize(request(content)).reason is ReasonCode.EXACT_GRANT_REQUIRED
 
 
-def test_standing_grant_is_reusable_until_expiry() -> None:
-    store = GrantStore()
+def test_standing_grant_is_reusable_until_expiry(new_store: StoreFactory) -> None:
+    store = new_store()
     store.add(standing())
     assert authorizer(store).authorize(request(item())).allowed
     assert authorizer(store).authorize(request(item())).allowed
     assert not authorizer(store, now=LATER).authorize(request(item())).allowed
 
 
-def test_denied_request_does_not_consume_grants() -> None:
+def test_denied_request_does_not_consume_grants(new_store: StoreFactory) -> None:
     approved = item(Classification.CONFIDENTIAL)
     blocked = item(Classification.RESTRICTED, content=b"blocked")
-    store = GrantStore()
+    store = new_store()
     store.add(exact(approved.digest))
     gate = authorizer(store)
     assert not gate.authorize(request(approved, blocked)).allowed
     assert gate.authorize(request(approved)).allowed
 
 
-def test_revocation_fails_closed_on_the_next_transfer() -> None:
-    store = GrantStore()
+def test_revocation_fails_closed_on_the_next_transfer(new_store: StoreFactory) -> None:
+    store = new_store()
     store.add(standing())
     gate = authorizer(store)
     assert gate.authorize(request(item())).allowed
@@ -92,9 +93,9 @@ def test_revocation_fails_closed_on_the_next_transfer() -> None:
 
 
 @pytest.mark.parametrize("spent_by", ["revoke", "consume"])
-def test_spent_grant_ids_cannot_be_reused(spent_by: str) -> None:
+def test_spent_grant_ids_cannot_be_reused(spent_by: str, new_store: StoreFactory) -> None:
     content = item(Classification.CONFIDENTIAL)
-    store = GrantStore()
+    store = new_store()
     store.add(exact(content.digest))
     if spent_by == "revoke":
         store.revoke("e1")
@@ -104,19 +105,19 @@ def test_spent_grant_ids_cannot_be_reused(spent_by: str) -> None:
         store.add(exact(content.digest))
 
 
-def test_revoking_an_unknown_grant_is_an_error() -> None:
+def test_revoking_an_unknown_grant_is_an_error(new_store: StoreFactory) -> None:
     with pytest.raises(GrantError):
-        GrantStore().revoke("nope")
+        new_store().revoke("nope")
 
 
-def test_new_store_holds_no_grants() -> None:
-    assert GrantStore().usable() == ()
+def test_new_store_holds_no_grants(new_store: StoreFactory) -> None:
+    assert new_store().usable() == ()
 
 
-def test_concurrent_requests_cannot_double_spend() -> None:
+def test_concurrent_requests_cannot_double_spend(new_store: StoreFactory) -> None:
     content = item(Classification.CONFIDENTIAL)
     for _ in range(20):
-        store = GrantStore()
+        store = new_store()
         store.add(exact(content.digest))
         gate = authorizer(store)
         barrier = threading.Barrier(8)
@@ -134,9 +135,9 @@ def test_concurrent_requests_cannot_double_spend() -> None:
         assert results.count(True) == 1
 
 
-def test_single_use_grant_covers_only_one_item_in_a_batch() -> None:
+def test_single_use_grant_covers_only_one_item_in_a_batch(new_store: StoreFactory) -> None:
     content = item(Classification.CONFIDENTIAL)
-    store = GrantStore()
+    store = new_store()
     store.add(exact(content.digest))
     gate = authorizer(store)
     decision = gate.authorize(request(content, content))
@@ -145,9 +146,9 @@ def test_single_use_grant_covers_only_one_item_in_a_batch() -> None:
     assert gate.authorize(request(content)).allowed
 
 
-def test_each_identical_item_spends_its_own_grant() -> None:
+def test_each_identical_item_spends_its_own_grant(new_store: StoreFactory) -> None:
     content = item(Classification.CONFIDENTIAL)
-    store = GrantStore()
+    store = new_store()
     for grant_id in ("e1", "e2", "e3"):
         store.add(exact(content.digest, grant_id=grant_id))
     decision = authorizer(store).authorize(request(content, content))
@@ -156,9 +157,9 @@ def test_each_identical_item_spends_its_own_grant() -> None:
     assert [grant.grant_id for grant in store.usable()] == ["e3"]
 
 
-def test_reservation_applies_to_every_domain_and_category_pair() -> None:
+def test_reservation_applies_to_every_domain_and_category_pair(new_store: StoreFactory) -> None:
     content = item(Classification.CONFIDENTIAL, categories=("deadlines", "contacts"))
-    store = GrantStore()
+    store = new_store()
     for grant_id, category in (("e1", "deadlines"), ("e2", "contacts"), ("e3", "deadlines")):
         store.add(exact(content.digest, grant_id=grant_id, category=category))
     gate = authorizer(store)
@@ -168,7 +169,32 @@ def test_reservation_applies_to_every_domain_and_category_pair() -> None:
     assert store.usable() == ()
 
 
-def test_standing_grant_covers_every_matching_item_in_a_batch() -> None:
-    store = GrantStore()
+def test_standing_grant_covers_every_matching_item_in_a_batch(new_store: StoreFactory) -> None:
+    store = new_store()
     store.add(standing())
     assert authorizer(store).authorize(request(item(), item())).allowed
+
+
+def test_revoke_all(new_store: StoreFactory) -> None:
+    content = item(Classification.CONFIDENTIAL)
+    store = new_store()
+    store.add(standing())
+    store.add(exact(content.digest))
+    assert store.revoke_all() == 2
+    assert store.usable() == ()
+    assert store.revoke_all() == 0
+    with pytest.raises(GrantError):
+        store.add(standing())
+    assert not authorizer(store).authorize(request(item())).allowed
+
+
+def test_consume_is_all_or_nothing(new_store: StoreFactory) -> None:
+    content = item(Classification.CONFIDENTIAL)
+    store = new_store()
+    store.add(exact(content.digest))
+    with pytest.raises(GrantError):
+        store.consume(["e1", "nope"])
+    assert [g.grant_id for g in store.usable()] == ["e1"]
+    with pytest.raises(GrantError):
+        store.consume(["e1", "e1"])
+    assert [g.grant_id for g in store.usable()] == ["e1"]

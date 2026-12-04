@@ -5,8 +5,12 @@ from typing import NoReturn
 
 import pytest
 
+from talos.memory.database import Database
+from talos.memory.grants import SqliteGrantStore
+from talos.sentinel.grants import Grants, GrantStore
 from tests.execution_world import execution
 from tests.layout import Layout, make_layout
+from tests.memory_world import FakeClock, StoreFactory
 from tests.process_world import assert_nothing_left
 
 
@@ -34,6 +38,29 @@ def pid_dir(tmp_path: Path) -> Iterator[Path]:
     directory.mkdir()
     yield directory
     assert_nothing_left(directory)
+
+
+@pytest.fixture(params=["memory", "sqlite"])
+def new_store(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[StoreFactory]:
+    """Builds grant stores of each kind. Every store is closed after the test."""
+    databases: list[Database] = []
+
+    def build() -> Grants:
+        if request.param == "memory":
+            return GrantStore()
+        database = Database.open(_fresh_state(tmp_path, len(databases)))
+        databases.append(database)
+        return SqliteGrantStore(database, FakeClock())
+
+    yield build
+    for database in databases:
+        database.close()
+
+
+def _fresh_state(base: Path, number: int) -> Path:
+    state = base / f"grant-state-{number}"
+    state.mkdir(mode=0o700)
+    return state
 
 
 __all__ = ["execution"]

@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from talos.errors import TalosError
 from talos.models import DisclosureRequest
-from talos.sentinel.grants import GrantStore
+from talos.sentinel.grants import Grants
 from talos.sentinel.policy import Decision, evaluate
 from talos.sentinel.registry import PolicyRegistry
 
@@ -23,7 +23,7 @@ class DisclosureDeniedError(TalosError):
 
 
 class DisclosureAuthorizer:
-    def __init__(self, registry: PolicyRegistry, store: GrantStore, clock: Clock = utc_now) -> None:
+    def __init__(self, registry: PolicyRegistry, store: Grants, clock: Clock = utc_now) -> None:
         self._registry = registry
         self._store = store
         self._clock = clock
@@ -32,6 +32,11 @@ class DisclosureAuthorizer:
     def registry(self) -> PolicyRegistry:
         """The destinations decisions are made against."""
         return self._registry
+
+    @property
+    def grants(self) -> Grants:
+        """The grants decisions are made against and spent from."""
+        return self._store
 
     def authorize(self, request: DisclosureRequest) -> Decision:
         """Call immediately before each transfer. Single-use grants are spent on success."""

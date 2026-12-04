@@ -4,12 +4,14 @@ These authorize sending data to a destination and nothing else. Human review of 
 recommendation and authorization of an external action are separate concepts that
 this store deliberately refuses.
 
-State is held in memory: a restart discards every grant, which fails closed.
+``GrantStore`` keeps state in memory, so a restart discards every grant. A durable store
+that keeps spent and revoked ids lives in ``memory.grants``; both satisfy ``Grants``.
 """
 
 import threading
 from collections.abc import Iterable
-from typing import Annotated
+from contextlib import AbstractContextManager
+from typing import Annotated, Protocol
 
 from pydantic import AwareDatetime, StringConstraints
 
@@ -41,7 +43,33 @@ class ExactGrant(_GrantScope):
 DisclosureGrant = StandingGrant | ExactGrant
 
 
+class Grants(Protocol):
+    """What the authorizer needs from a grant store.
+
+    ``lock`` makes check-and-spend atomic. ``binding`` names the storage the store commits
+    to (``None`` for stores that share no transaction with anything else).
+    """
+
+    @property
+    def lock(self) -> AbstractContextManager[object]: ...
+
+    @property
+    def binding(self) -> object | None: ...
+
+    def add(self, grant: DisclosureGrant) -> None: ...
+
+    def revoke(self, grant_id: str) -> None: ...
+
+    def revoke_all(self) -> int: ...
+
+    def consume(self, grant_ids: Iterable[str]) -> None: ...
+
+    def usable(self) -> tuple[DisclosureGrant, ...]: ...
+
+
 class GrantStore:
+    binding: None = None
+
     def __init__(self) -> None:
         self.lock = threading.RLock()
         self._usable: dict[str, DisclosureGrant] = {}
@@ -63,10 +91,16 @@ class GrantStore:
                 raise GrantError("unknown grant id")
             self._usable.pop(grant_id, None)
 
+    def revoke_all(self) -> int:
+        with self.lock:
+            count = len(self._usable)
+            self._usable.clear()
+            return count
+
     def consume(self, grant_ids: Iterable[str]) -> None:
         with self.lock:
             ids = tuple(grant_ids)
-            if any(grant_id not in self._usable for grant_id in ids):
+            if len(set(ids)) != len(ids) or any(g not in self._usable for g in ids):
                 raise GrantError("grant is no longer usable")
             for grant_id in ids:
                 del self._usable[grant_id]

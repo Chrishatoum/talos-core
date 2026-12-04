@@ -1,7 +1,7 @@
 """A temporary state database with synthetic goals and tasks. Nothing here is real data."""
 
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -11,6 +11,7 @@ from talos.memory.content import ContentStore
 from talos.memory.database import Database
 from talos.memory.records import Goal, Records, Task
 from talos.models import Classification, ContentLabel
+from talos.sentinel.grants import Grants
 
 START = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
 GOAL_TEXT = b"synthetic goal text"
@@ -99,3 +100,6 @@ def memory_world(state: Path, clock: FakeClock | None = None) -> Iterator[Memory
         yield world
     finally:
         world.database.close()
+
+
+StoreFactory = Callable[[], Grants]
