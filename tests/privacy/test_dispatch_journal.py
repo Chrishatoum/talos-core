@@ -265,3 +265,21 @@ def _reader(layout: Layout) -> VaultReader:
         package_dir=layout.package,
     )
     return VaultReader(roots, MANIFEST)
+
+
+def test_failure_after_the_commit_but_before_the_call_is_interrupted(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from talos.forge import dispatcher
+
+    world = build(layout)
+    content = secret_grant(world)
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("synthetic failure")
+
+    monkeypatch.setattr(dispatcher, "EventRecorder", fail)
+    with pytest.raises(RuntimeError):
+        send(world, context=(content,))
+    assert rows(world.memory, "SELECT state FROM executions") == [("interrupted",)]
+    assert world.provider.calls == []

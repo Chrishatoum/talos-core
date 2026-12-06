@@ -280,11 +280,67 @@ issues and limitations above. Live providers and personal data stay behind the i
 gate; the ambiguous slow start still blocks automatic retries.
 
 ## Phase 3: Durable persistence
-**Status: design approved on 2026-12-01 (D-024 to D-027); plan approved by the owner on
-2026-12-04 with two clarifications (shared transaction enforced at wiring; a failed outcome
-save leaves the attempt `calling`, never `interrupted`) and choices P1 to P5 accepted.
-Implementation on branch `phase-3`, one session, one final reviewer. Synthetic data and fake
-workers only.** `docs/design/phase-3-durable-memory.md`, `docs/design/phase-3-plan.md`.
+**Status: implemented on branch `phase-3` (local, not pushed); awaiting owner review.**
+Design and plan: `docs/design/phase-3-durable-memory.md`, `docs/design/phase-3-plan.md`
+(approved 2026-12-01 and 2026-12-04, with two clarifications). Synthetic data and fake
+workers only. Development is on macOS; Ubuntu is unverified.
+
+### Changes
+- `memory/`: database and migrations, content files, records, durable grants, attempt journal,
+  recovery, retention. `forge/journal.py` interface; the dispatcher records every attempt.
+- Commands: `state check|list|purge`, `grants revoke-all`.
+- The disclosure decision, grant spending and attempt commit in one transaction before the
+  provider is called; the dispatcher refuses grants and a journal on different databases.
+- Restart marks unfinished attempts interrupted and never runs anything again.
+
+### Test results (2026-12-04, macOS, fresh clone of `301ddf9`, empty uv cache)
+| Command | Result |
+|---|---|
+| `uv sync --locked` | exit 0 |
+| `uv run --locked pytest` (Python 3.12) | 912 passed |
+| `uv run --locked ruff check .` / `ruff format --check .` | clean / 124 files formatted |
+| `uv run --locked mypy` | no issues in 103 source files |
+| `pytest` on Python 3.14 | 912 passed |
+| Restart tests, 20 runs in a row | 11 passed each time |
+
+After the final review fixes (see below) the suite is 918 tests on the working tree
+(ruff, format and mypy clean); the fresh-clone run was not repeated after those fixes.
+Ten deliberate breakages (commit before call, grant spending, reused ids, reconciliation,
+interrupt on cancel, outcome comparison, digest check on read, refusal to recreate, shared
+content retention, `SECRET` refusal) were each caught by a test.
+
+### Acceptance criteria (PHASES.md)
+| Criterion | Result | Evidence |
+|---|---|---|
+| Migration, restart, integrity and interrupted-task tests | Met | `test_database.py`, `test_restart.py` (crash at five points in a real subprocess), `test_journal.py` |
+| No duplicate execution records from repeated events | Met | Unique constraints; duplicate and conflicting-outcome tests |
+| Unknown usage remains unknown | Met | Nullable columns; `test_unknown_usage_stays_null` |
+
+### Final review (one fresh reviewer, whole branch)
+No critical findings. **Important, fixed:** a deleted, emptied or table-less database was
+replaced by a new empty one when no content files remained, which lost spent-grant ids
+(fix: marker file, I-031; tests `test_deleted_database_is_refused_even_with_no_other_files`,
+`test_emptied_database_is_refused`). **Minor, fixed:** the deadline read and draft wrapping now
+sit inside the interrupt path; a raw `OSError` at open is translated.
+**Minor, deferred:** `F_FULLFSYNC` is now used for directories and the Phase 2 run ledger and
+could fail on volumes that refuse it (consider falling back to `fsync`); `state check` does
+not parse stored grant rows or times; interrupted tasks keep their goal's text on disk until
+Phase 4 can resolve them.
+Reviewer left to later: dispatch content is not bound to the task's stored text (Phase 4);
+calling the authorizer directly with the durable store spends grants without an attempt
+record; `state check` still touches journal-mode settings.
+
+### Rulings and choices awaiting review
+I-023 to I-031 in DECISIONS.md. Most important: the deadline now starts after the commit
+(a Phase 2 test was inverted), and the new database marker.
+
+### Limitations
+See THREAT_MODEL.md. SQLite is a source of permission: anything running as your user can
+edit it, so nothing live may run before the isolation gate shows workers cannot reach the
+state root.
+
+### Approval
+Awaiting owner review.
 
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and

@@ -17,6 +17,7 @@ from contextlib import AbstractContextManager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+from talos import files
 from talos.errors import ConflictError, StateError
 from talos.files import ensure_private_directory
 
@@ -32,6 +33,8 @@ _SETTINGS = (
     "PRAGMA secure_delete=ON",
 )
 _SIDECARS = ("-wal", "-shm", "-journal")
+_MARKER = "initialized"
+"""Written once the first migration has committed. Its presence means a database existed."""
 
 
 def _migration_files(directory: Path) -> list[tuple[int, str, str]]:
@@ -129,7 +132,7 @@ class Database:
                 with contextlib.suppress(sqlite3.Error):
                     connection.close()
             os.close(lock)
-            if isinstance(error, sqlite3.Error):
+            if isinstance(error, sqlite3.Error | OSError):
                 raise StateError("the state database could not be opened") from None
             raise
         return database
@@ -142,9 +145,10 @@ class Database:
             sidecars = not existed and any(
                 path.with_name(path.name + suffix).exists() for suffix in _SIDECARS
             )
+            marker = (base / _MARKER).exists()
         except OSError:
             raise StateError("the state directory could not be inspected") from None
-        if content or sidecars:
+        if content or sidecars or marker:
             raise StateError("the state database is missing but its files remain")
 
     def _start(self, base: Path, path: Path, *, migrate: bool, existed: bool) -> None:
@@ -170,8 +174,23 @@ class Database:
             raise StateError("there is no state database")
         self._version = len(applied)
         self._applied = len(applied)
+        if migrate:
+            self._mark_initialized(base)
         if self.problems():
             raise StateError("the state database failed its integrity check")
+
+    @staticmethod
+    def _mark_initialized(base: Path) -> None:
+        marker = base / _MARKER
+        try:
+            descriptor = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            try:
+                files.sync(descriptor)
+            finally:
+                os.close(descriptor)
+            files.sync_directory(base)
+        except OSError:
+            raise StateError("the state database could not be marked as initialized") from None
 
     def _applied_migrations(self) -> list[tuple[int, str]]:
         connection = self._conn()

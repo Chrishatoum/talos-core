@@ -445,3 +445,64 @@ def test_event_sequence_and_artifact_constraints(db: Database) -> None:
     ):
         with pytest.raises(ConflictError), db.transaction():
             db.execute(sql, (ID,))
+
+
+def spend_a_grant(state: Path) -> None:
+    database = Database.open(state)
+    with database.transaction():
+        database.execute(
+            "INSERT INTO grants (grant_id, kind, domain, category, purpose, destination_id,"
+            " expires_at, state, changed_at) VALUES ('g1', 'standing', 'a', 'b', 'execution',"
+            " 'fake', ?, 'spent', ?)",
+            (WHEN, WHEN),
+        )
+    database.close()
+
+
+def test_deleted_database_is_refused_even_with_no_other_files(state: Path) -> None:
+    spend_a_grant(state)
+    base = state / "memory"
+    assert list(base.iterdir())  # clean shutdown leaves no -wal or content file
+    (base / "talos.db").unlink()
+    with pytest.raises(StateError, match="missing"):
+        Database.open(state)
+    assert not (base / "talos.db").exists()
+
+
+@pytest.mark.parametrize("damage", ["empty", "tables_dropped"])
+def test_emptied_database_is_refused(state: Path, damage: str) -> None:
+    spend_a_grant(state)
+    path = state / "memory" / "talos.db"
+    if damage == "empty":
+        path.write_bytes(b"")
+    else:
+        connection = raw(state)
+        connection.execute("DROP TABLE schema_migrations")
+        connection.commit()
+        connection.close()
+    with pytest.raises(StateError, match="missing"):
+        Database.open(state)
+
+
+def test_first_open_that_never_finished_can_be_retried(state: Path, tmp_path: Path) -> None:
+    broken = migrations(tmp_path, "CREATE TABLE nowhere (")
+    with pytest.raises(StateError):
+        Database.open(state, migrations=broken)
+    assert not (state / "memory" / "initialized").exists()
+    Database.open(state).close()
+
+
+def test_unexpected_file_error_is_translated(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    real = os.open
+
+    def deny(path: object, flags: int, mode: int = 0o777, **kw: object) -> int:
+        if str(path).endswith("talos.db"):
+            raise PermissionError(str(path))
+        return real(path, flags, mode, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", deny)
+    with pytest.raises(StateError) as caught:
+        Database.open(state)
+    assert str(state) not in str(caught.value)

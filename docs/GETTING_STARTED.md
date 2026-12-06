@@ -40,7 +40,7 @@ and take `--config <config>`. None starts work or creates a grant.
   older copy of the state.
 
 If the database is damaged or missing beside leftover files, TALOS stops and repairs nothing:
-restore from your own copy, or move the leftovers aside deliberately.
+restore from your own copy, or move the leftovers aside deliberately. To start over on purpose, also delete `memory/initialized`; the spent-grant history is then gone, so only do this when you mean to discard it.
 
 ## Releasing a held run
 TALOS holds a destination when it cannot prove that a run's processes are gone: it then

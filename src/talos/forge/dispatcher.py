@@ -186,8 +186,8 @@ class Dispatcher:
             raise DisclosureDeniedError(decision)
         # No suspension point from the commit to the provider call. The deadline is read
         # after the commit, so a slow commit does not eat the caller's time.
-        deadline = self._clock() + request.timeout_seconds
         try:
+            deadline = self._clock() + request.timeout_seconds
             events: tuple[ProviderEvent, ...] = ()
             # The draft's label is fixed before the call, and the provider receives copies,
             # so nothing it does to them can lower a label.
@@ -203,13 +203,15 @@ class Dispatcher:
                 outcome = await self._call(provider, provider_request, recorder, deadline)
             finally:
                 events = recorder.finish()  # also when cancellation propagates
+            output = None
+            if outcome is not None and outcome.content is not None:
+                output = ContentItem(label=output_label, content=outcome.content)
         except BaseException:
             # Failed, cancelled or shut down between the commit and the outcome: the attempt
             # may have reached the provider. It is saved as interrupted, never retried.
             with contextlib.suppress(StateError):
                 self._journal.interrupt(execution_id)
             raise
-        output = None
         if outcome is None:
             # Too late to call. A grant spent above stays spent.
             saved = AttemptOutcome(status=ProviderStatus.TIMEOUT)
@@ -222,8 +224,6 @@ class Dispatcher:
                 execution_id=execution_id,
                 destination_held=self._capacity.is_held(destination.destination_id),
             )
-        if outcome.content is not None:
-            output = ContentItem(label=output_label, content=outcome.content)
         # If saving fails the error propagates and no draft is returned. The attempt stays
         # ``calling`` and the grant stays spent; the next start marks it interrupted.
         self._journal.finish(

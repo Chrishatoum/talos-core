@@ -29,7 +29,7 @@ isolation.
 | A provider called without a saved record | Enforced on the dispatcher route | The decision, grant spending and attempt commit in one transaction first; if the commit fails there is no call. The dispatcher refuses grants and a journal that do not share one database. |
 | Anything running again after a crash | Enforced | Restart marks unfinished attempts interrupted; there is no resume command and no grant is returned. |
 | Content or error text in the database | Enforced by schema | Typed columns, checks on closed values, no free-text column; a synthetic-marker test searches the database, WAL and shared-memory files. |
-| A damaged or missing database silently replaced | Enforced | Integrity and foreign key checks at startup; a missing database beside leftover files is refused; nothing is repaired. |
+| A damaged or missing database silently replaced | Enforced | Integrity and foreign key checks at startup; a database that is missing, empty or without migrations is refused once `memory/initialized` exists (written after the first migration commits), and also beside leftover content or sidecar files; nothing is repaired. |
 | Changed or missing content files | Enforced | Digest verified on every read; the work that needs them is blocked and the files are reported, never deleted. |
 | Grants revived or created by editing the database | **Open** | Anything running as your user can edit the database. The isolation gate must show that workers cannot reach the state root. |
 | Restoring an older database copy | **Open** | Revives grants spent since the copy. Phase 8 must revoke all grants on any restore. |
