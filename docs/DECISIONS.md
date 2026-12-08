@@ -89,7 +89,7 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | D-028 | The grant store and the dispatch journal must share one database; the dispatcher refuses any other wiring. | Spending a grant and recording the attempt must commit together. |
 | D-029 | If saving an outcome fails, the attempt stays `calling` and the grant stays spent; restart reconciliation marks it interrupted. No draft is returned. | A failed save must not look like a clean result or free a grant. |
 
-## Implementation choices made during Phase 3 (awaiting owner review)
+## Implementation choices made during Phase 3 (accepted with sign-off, 2026-12-08)
 
 | ID | Choice | Rationale |
 |---|---|---|

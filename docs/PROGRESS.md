@@ -280,8 +280,8 @@ issues and limitations above. Live providers and personal data stay behind the i
 gate; the ambiguous slow start still blocks automatic retries.
 
 ## Phase 3: Durable persistence
-**Status: implemented on branch `phase-3` (local, not pushed); owner review fixes made;
-awaiting follow-up review.**
+**Status: signed off by the owner on 2026-12-08 at `831f8bf` and merged into the local
+`main`. Not pushed.**
 Design and plan: `docs/design/phase-3-durable-memory.md`, `docs/design/phase-3-plan.md`
 (approved 2026-12-01 and 2026-12-04, with two clarifications). Synthetic data and fake
 workers only. Development is on macOS; Ubuntu is unverified.
@@ -373,7 +373,13 @@ edit it, so nothing live may run before the isolation gate shows workers cannot 
 state root.
 
 ### Approval
-Awaiting owner review.
+Owner sign-off: **given 2026-12-08** at `831f8bf` (branch head `7a80511` adds only test
+results), including implementation choices I-023 to I-033. The owner reran 924 tests on
+macOS with Python 3.12.13, plus lint, format, strict mypy and the diff check.
+Known gaps carried forward: Ubuntu untested (including the owner's Dell); the deferred minors
+above (`F_FULLFSYNC` on volumes that refuse it, `state check` not parsing stored values,
+interrupted tasks kept until Phase 4). Live providers and personal data stay behind the
+isolation gate; the ambiguous slow start still blocks automatic retries.
 
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and
