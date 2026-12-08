@@ -351,6 +351,19 @@ All three findings were fixed test-first, and each new test was seen to fail fir
    accepted. The comparison now includes classification, domains and categories. Test:
    `test_same_bytes_with_a_different_label_is_a_conflict`.
 
+### Test results after the owner review fixes (2026-12-08, macOS, fresh clone of `831f8bf`, empty uv cache)
+| Command | Result |
+|---|---|
+| `uv sync --locked` | exit 0 |
+| `uv run --locked pytest` (Python 3.12) | 924 passed |
+| `uv run --locked ruff check .` / `ruff format --check .` | clean / 124 files formatted |
+| `uv run --locked mypy` | no issues in 103 source files |
+| `git diff --check c54d6fb..HEAD` | clean |
+| `pytest` on Python 3.14 | 924 passed |
+| Restart tests, 20 runs in a row | 11 passed each time |
+
+The commit after this clone changes this file only.
+
 ### Rulings and choices awaiting review
 I-024, I-028, I-032 and I-033 in DECISIONS.md.
 
