@@ -120,7 +120,8 @@ class Database:
                 )
                 os.close(descriptor)
             connection = sqlite3.connect(
-                f"file:{path.as_posix().replace('?', '%3f').replace('#', '%23')}?mode=rw",
+                f"file:{path.as_posix().replace('?', '%3f').replace('#', '%23')}"
+                f"?{cls._open_mode(path, migrate=migrate)}",
                 uri=True,
                 isolation_level=None,
                 check_same_thread=False,
@@ -138,6 +139,21 @@ class Database:
         return database
 
     @staticmethod
+    def _open_mode(path: Path, *, migrate: bool) -> str:
+        """Read-write to migrate; otherwise read-only and creating nothing.
+
+        A cleanly closed database is entirely in its main file and is read as immutable,
+        which needs no sidecar files (TALOS's lock rules out a concurrent writer). After an
+        unclean stop its log is still present and must be read too, so it is opened
+        read-only; SQLite may then update the existing shared-memory index.
+        """
+        if migrate:
+            return "mode=rw"
+        if path.with_name(path.name + "-wal").exists():
+            return "mode=ro"
+        return "mode=ro&immutable=1"
+
+    @staticmethod
     def _refuse_leftovers(base: Path, path: Path, *, existed: bool) -> None:
         """A database that is empty or missing must not be set up beside what it once held."""
         try:
@@ -153,7 +169,8 @@ class Database:
 
     def _start(self, base: Path, path: Path, *, migrate: bool, existed: bool) -> None:
         connection = self._conn()
-        for setting in _SETTINGS:
+        # Inspection opens read-only and leaves the journal mode as it is.
+        for setting in _SETTINGS if migrate else _SETTINGS[1:]:
             connection.execute(setting).fetchall()
         applied = self._applied_migrations()
         if not applied and migrate and existed:
@@ -243,13 +260,20 @@ class Database:
         except sqlite3.Error:
             raise StateError("the state database failed") from None
 
-    def transaction(self) -> AbstractContextManager[None]:
-        return self._transaction()
+    def transaction(self, *, outermost: bool = False) -> AbstractContextManager[None]:
+        """A transaction, joining one already open in this thread.
+
+        With ``outermost=True`` joining is refused, so the block's changes are committed when
+        it ends. Use it wherever something irreversible follows the commit.
+        """
+        return self._transaction(require_outermost=outermost)
 
     @contextmanager
-    def _transaction(self) -> Iterator[None]:
+    def _transaction(self, *, require_outermost: bool) -> Iterator[None]:
         with self._guard:
             connection = self._conn()
+            if require_outermost and self._depth > 0:
+                raise StateError("this step must commit on its own, outside any transaction")
             outermost = self._depth == 0
             if outermost:
                 self._poisoned = False

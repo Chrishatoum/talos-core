@@ -32,7 +32,7 @@ class SqliteJournal:
     def begin(
         self, task_id: str, destination_id: str, decide: Callable[[], Decision]
     ) -> Authorization:
-        with self._db.transaction():
+        with self._db.transaction(outermost=True):
             self._require_dispatchable(task_id)
             decision = decide()
             decision_id = self._save_decision(task_id, decision)
@@ -118,7 +118,7 @@ class SqliteJournal:
         if row[0] != "calling":
             raise ConflictError("the attempt was interrupted and cannot be finished")
         digest = self._content.write(outcome.output.content) if outcome.output else None
-        with self._db.transaction():
+        with self._db.transaction(outermost=True):
             now = timestamp(self._clock)
             changed = self._db.execute(
                 "UPDATE executions SET state = 'finished', status = ?, dropped_events = ?,"
@@ -198,8 +198,10 @@ class SqliteJournal:
             " WHERE execution_id = ?",
             (execution_id,),
         )
-        digest = self._db.query(
-            "SELECT digest FROM artifacts WHERE execution_id = ?", (execution_id,)
+        artifact = self._db.query(
+            "SELECT digest, classification, domains, categories FROM artifacts"
+            " WHERE execution_id = ?",
+            (execution_id,),
         )
         usage = outcome.usage or Usage()
         same = (
@@ -207,8 +209,12 @@ class SqliteJournal:
             and events == [(e.kind.value, e.output_bytes) for e in outcome.events]
             and observation
             == [(usage.input_tokens, usage.output_tokens, outcome.retry_after_seconds)]
-            and [str(r[0]) for r in digest]
-            == ([outcome.output.digest] if outcome.output is not None else [])
+            and artifact
+            == (
+                [(outcome.output.digest, *label_columns(outcome.output.label))]
+                if outcome.output is not None
+                else []
+            )
         )
         if not same:
             raise ConflictError("the attempt already finished with a different outcome")

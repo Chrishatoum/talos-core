@@ -283,3 +283,17 @@ def test_failure_after_the_commit_but_before_the_call_is_interrupted(
         send(world, context=(content,))
     assert rows(world.memory, "SELECT state FROM executions") == [("interrupted",)]
     assert world.provider.calls == []
+
+
+def test_dispatch_inside_an_open_transaction_is_refused(layout: Layout) -> None:
+    """The attempt must be committed on its own before a call; an outer transaction could
+    still roll it back after the provider ran."""
+    world = build(layout)
+    content = secret_grant(world)
+    task = new_task()
+    with pytest.raises(StateError), world.memory.database.transaction():
+        send(world, task_id=task, context=(content,))
+    assert world.provider.calls == []
+    assert [g.grant_id for g in world.store.usable()] == ["e1"]
+    assert rows(world.memory, "SELECT count(*) FROM executions") == [(0,)]
+    assert world.memory.records.task_state(task) is TaskState.PENDING

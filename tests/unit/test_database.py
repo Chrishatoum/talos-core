@@ -506,3 +506,49 @@ def test_unexpected_file_error_is_translated(state: Path, monkeypatch: pytest.Mo
     with pytest.raises(StateError) as caught:
         Database.open(state)
     assert str(state) not in str(caught.value)
+
+
+def test_check_mode_leaves_a_rollback_journal_database_unchanged(state: Path) -> None:
+    Database.open(state).close()
+    connection = raw(state)
+    assert connection.execute("PRAGMA journal_mode=DELETE").fetchall() == [("delete",)]
+    connection.close()
+    base = state / "memory"
+    before = {p.name: p.read_bytes() for p in base.iterdir() if p.is_file()}
+    checked = Database.open(state, migrate=False)
+    assert checked.version == 1
+    assert checked.problems() == ()
+    with pytest.raises(StateError):
+        checked.execute("DELETE FROM content")
+    checked.close()
+    after = {p.name: p.read_bytes() for p in base.iterdir() if p.is_file()}
+    assert after == before
+    connection = raw(state)
+    assert connection.execute("PRAGMA journal_mode").fetchall() == [("delete",)]
+    connection.close()
+
+
+def test_check_mode_cannot_write(state: Path) -> None:
+    Database.open(state).close()
+    checked = Database.open(state, migrate=False)
+    try:
+        with pytest.raises(StateError), checked.transaction():
+            checked.execute("INSERT INTO content (digest, size) VALUES (?, 1)", (DIGEST,))
+    finally:
+        checked.close()
+
+
+def test_check_mode_reads_an_unclean_log(state: Path) -> None:
+    """After an unclean stop committed data may still be in the log; check must see it."""
+    Database.open(state).close()
+    keeper = raw(state)
+    keeper.execute("PRAGMA wal_autocheckpoint=0")
+    keeper.execute("INSERT INTO content (digest, size) VALUES (?, 1)", (DIGEST,))
+    keeper.commit()
+    assert (state / "memory" / "talos.db-wal").stat().st_size > 0
+    checked = Database.open(state, migrate=False)
+    try:
+        assert checked.query("SELECT digest FROM content") == [(DIGEST,)]
+    finally:
+        checked.close()
+        keeper.close()

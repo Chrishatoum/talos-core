@@ -318,3 +318,28 @@ def test_content_never_reaches_the_database(world: MemoryWorld, tmp_path: Path) 
         marker in (world.content._directory / d).read_bytes()
         for d in map(str, [p.name for p in world.content._directory.iterdir()])
     )
+
+
+def test_begin_and_finish_refuse_to_join_an_open_transaction(world: MemoryWorld) -> None:
+    _, task = world.goal_with_task()
+    with pytest.raises(StateError), world.database.transaction():
+        begin(world, task.task_id)
+    assert rows(world, "SELECT count(*) FROM decisions") == [(0,)]
+    execution_id = begin(world, task.task_id).execution_id
+    assert execution_id
+    with pytest.raises(StateError), world.database.transaction():
+        world.journal.finish(execution_id, success())
+    assert rows(world, "SELECT state FROM executions") == [("calling",)]
+
+
+def test_same_bytes_with_a_different_label_is_a_conflict(world: MemoryWorld) -> None:
+    execution_id = finish(world, success())
+    for different in (
+        label(Classification.CONFIDENTIAL),
+        label(domains=("career",)),
+        label(categories=("contacts",)),
+    ):
+        replay = success(output=ContentItem(label=different, content=b"synthetic draft"))
+        with pytest.raises(ConflictError):
+            world.journal.finish(execution_id, replay)
+    world.journal.finish(execution_id, success())  # the identical outcome is still accepted

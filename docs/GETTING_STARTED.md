@@ -27,8 +27,8 @@ under the state root (`memory/talos.db`), with task text and drafts as private f
 and take `--config <config>`. None starts work or creates a grant.
 
 - `python -m talos state check` prints the schema version, pending migrations, integrity
-  problems and any damaged content digests, and exits 1 on a problem or damage. It creates
-  and changes nothing.
+  problems and any damaged content digests, and exits 1 on a problem or damage. It opens
+  the database read-only and creates and changes nothing.
 - `python -m talos state list` first marks unfinished attempts interrupted, then lists
   unfinished and interrupted tasks (ids and states only). An interrupted attempt may or
   may not have run and read its input. Nothing resumes it.

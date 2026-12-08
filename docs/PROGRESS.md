@@ -280,7 +280,8 @@ issues and limitations above. Live providers and personal data stay behind the i
 gate; the ambiguous slow start still blocks automatic retries.
 
 ## Phase 3: Durable persistence
-**Status: implemented on branch `phase-3` (local, not pushed); awaiting owner review.**
+**Status: implemented on branch `phase-3` (local, not pushed); owner review fixes made;
+awaiting follow-up review.**
 Design and plan: `docs/design/phase-3-durable-memory.md`, `docs/design/phase-3-plan.md`
 (approved 2026-12-01 and 2026-12-04, with two clarifications). Synthetic data and fake
 workers only. Development is on macOS; Ubuntu is unverified.
@@ -328,11 +329,30 @@ not parse stored grant rows or times; interrupted tasks keep their goal's text o
 Phase 4 can resolve them.
 Reviewer left to later: dispatch content is not bound to the task's stored text (Phase 4);
 calling the authorizer directly with the durable store spends grants without an attempt
-record; `state check` still touches journal-mode settings.
+record.
+
+### Owner review (2026-12-08, `88faa3e`): pass with conditions
+Owner verified 918 tests, lint, format, strict mypy and the diff check. Accepted I-023,
+I-025 to I-027 and I-029 to I-031. I-024 and I-028 were conditional on findings 1 and 2.
+All three findings were fixed test-first, and each new test was seen to fail first:
+1. **Medium, fixed:** a caller could dispatch inside an open transaction. `begin` then joined
+   it, the provider could run, and an outer rollback would undo the attempt record and the
+   grant spend. `begin` and `finish` now require an outermost transaction
+   (`Database.transaction(outermost=True)`) and refuse to join (I-032). Tests:
+   `test_dispatch_inside_an_open_transaction_is_refused` (no provider call, grant unspent,
+   task pending) and `test_begin_and_finish_refuse_to_join_an_open_transaction`. With the
+   fix removed, the dispatcher test fails.
+2. **Low, fixed:** `state check` could change the journal mode. It now opens read-only and
+   leaves the journal mode alone. A cleanly closed database is read as immutable, so no
+   sidecar files are created. After an unclean stop the existing log is read too (I-033).
+   Tests: `test_check_mode_leaves_a_rollback_journal_database_unchanged` (bytes and mode
+   unchanged), `test_check_mode_cannot_write` and `test_check_mode_reads_an_unclean_log`.
+3. **Low, fixed:** an outcome replay with identical draft bytes but a different label was
+   accepted. The comparison now includes classification, domains and categories. Test:
+   `test_same_bytes_with_a_different_label_is_a_conflict`.
 
 ### Rulings and choices awaiting review
-I-023 to I-031 in DECISIONS.md. Most important: the deadline now starts after the commit
-(a Phase 2 test was inverted), and the new database marker.
+I-024, I-028, I-032 and I-033 in DECISIONS.md.
 
 ### Limitations
 See THREAT_MODEL.md. SQLite is a source of permission: anything running as your user can

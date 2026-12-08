@@ -26,7 +26,7 @@ isolation.
 | Data sent to an unregistered or disabled destination | Enforced | Deny by default. |
 | Cross-domain access by a task | Enforced | Task domain scope. |
 | Over-broad, expired, revoked or replayed approval | Enforced | Exact scoping, expiry, single use, no id reuse, also across restarts: spent and revoked ids are kept for good. |
-| A provider called without a saved record | Enforced on the dispatcher route | The decision, grant spending and attempt commit in one transaction first; if the commit fails there is no call. The dispatcher refuses grants and a journal that do not share one database. |
+| A provider called without a saved record | Enforced on the dispatcher route | The decision, grant spending and attempt commit in one transaction first; if the commit fails there is no call. The dispatcher refuses grants and a journal that do not share one database, and the attempt cannot join a caller's open transaction. |
 | Anything running again after a crash | Enforced | Restart marks unfinished attempts interrupted; there is no resume command and no grant is returned. |
 | Content or error text in the database | Enforced by schema | Typed columns, checks on closed values, no free-text column; a synthetic-marker test searches the database, WAL and shared-memory files. |
 | A damaged or missing database silently replaced | Enforced | Integrity and foreign key checks at startup; a database that is missing, empty or without migrations is refused once `memory/initialized` exists (written after the first migration commits), and also beside leftover content or sidecar files; nothing is repaired. |
