@@ -27,6 +27,43 @@ POINTS = (
     "after-finish-commit",
 )
 CALLED = "provider-called"
+SCHEDULER_POINTS = ("parent-running", "cancel-requested", "child-waiting-approval")
+
+
+def scheduler_main(base: Path, point: str) -> None:
+    """Store a diamond plan, run the scheduler, and exit abruptly at ``point``."""
+    from talos.models import Classification as Level
+    from tests.memory_world import label
+    from tests.scheduler_world import build_scheduler
+    from tests.scheduling_world import planned, store_plan
+
+    layout = make_layout(base)
+    holder: dict[str, object] = {}
+
+    async def behaviour(request: ProviderRequest, emit: EventSink) -> object:
+        (layout.base / CALLED).write_text("called")
+        if request.instruction.content.endswith(b"root"):
+            if point == "parent-running":
+                os._exit(CRASHED)
+            if point == "cancel-requested":
+                world = holder["world"]
+                world.store.request_cancel(holder["root"])  # type: ignore[attr-defined]
+                os._exit(CRASHED)
+        return ProviderReply("synthetic draft")
+
+    world = build_scheduler(layout, cloud=behaviour)
+    holder["world"] = world
+    ids = store_plan(
+        world.memory,
+        planned("root"),
+        planned("left", "root", inputs=("root",)),
+        planned("right", "root"),
+        planned("child", "left", "right", task_label=label(Level.INTERNAL)),
+    )
+    holder["root"] = ids["root"]
+    asyncio.run(world.scheduler.run_until_idle())
+    if point == "child-waiting-approval":
+        os._exit(CRASHED)
 
 
 def main(base: Path, point: str) -> None:
@@ -69,6 +106,9 @@ def main(base: Path, point: str) -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[2] not in POINTS:
+    if sys.argv[2] in SCHEDULER_POINTS:
+        scheduler_main(Path(sys.argv[1]), sys.argv[2])
+    elif sys.argv[2] in POINTS:
+        main(Path(sys.argv[1]), sys.argv[2])
+    else:
         raise SystemExit("unknown crash point")
-    main(Path(sys.argv[1]), sys.argv[2])
