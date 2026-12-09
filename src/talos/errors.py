@@ -39,3 +39,7 @@ class StateError(TalosError):
 
 class ConflictError(StateError):
     """A constraint refused the change, for example a repeated id or a different second value."""
+
+
+class PlanError(TalosError):
+    """A plan was refused. Messages name the problem, never keys or content."""
