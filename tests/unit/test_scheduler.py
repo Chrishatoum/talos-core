@@ -357,3 +357,114 @@ def test_refused_begin_is_a_fault_not_a_skip(layout: Layout) -> None:
 
     asyncio.run(scenario())
     assert world.cloud.calls == []
+
+
+# Final review fixes: errors after a dispatch, cancel right after launch, done-callback race.
+
+
+def test_errors_after_a_dispatch_stop_the_scheduler(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = cloud_only(layout, failing(ProviderStatus.UNAVAILABLE))
+    store_plan(world.memory, planned("a"))
+
+    def broken(self: SchedulingStore, *args: object) -> None:
+        raise StateError("the state database failed")
+
+    monkeypatch.setattr(SchedulingStore, "cool", broken)
+    with pytest.raises(StateError):
+        run(world)
+
+
+def test_errors_while_recording_a_denial_stop_the_scheduler(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = build_scheduler(layout)
+    store_plan(world.memory, planned("a", task_label=INTERNAL))
+    real = SchedulingStore.record_route
+
+    def broken(self: SchedulingStore, task_id: str, destination: str | None, reason: str) -> None:
+        if reason == "awaiting_approval":
+            raise StateError("the state database failed")
+        real(self, task_id, destination, reason)
+
+    monkeypatch.setattr(SchedulingStore, "record_route", broken)
+    with pytest.raises(StateError):
+        run(world)
+
+
+def test_cancel_right_after_launch_does_not_fault(layout: Layout) -> None:
+    world = build_scheduler(layout)
+    ids = store_plan(world.memory, planned("a"))
+
+    async def scenario() -> None:
+        world.scheduler._cycle({Wake.STARTED})  # launched, not yet started
+        world.scheduler.cancel_task(ids["a"])
+        await world.scheduler.run_until_idle()
+
+    asyncio.run(scenario())
+    assert world.state(ids["a"]) == "cancelled"
+    assert world.executions() == []
+    assert world.scheduler.in_flight() == frozenset()
+
+
+def test_wake_between_launch_and_first_step_keeps_tracking(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def slow(request: ProviderRequest, emit: EventSink) -> object:
+        await asyncio.sleep(0.05)
+        return ProviderReply("ok")
+
+    world = build_scheduler(layout, cloud=slow)
+    store_plan(world.memory, planned("needs-grant", task_label=INTERNAL))
+    real = SchedulingStore.record_route
+    fired = {"done": False}
+
+    def then_grant_wake(
+        self: SchedulingStore, task_id: str, destination: str | None, reason: str
+    ) -> None:
+        real(self, task_id, destination, reason)
+        if reason == "awaiting_approval" and not fired["done"]:
+            fired["done"] = True  # a grant wake-up lands as the denied attempt winds down
+            world.scheduler.wake(Wake.GRANTS)
+
+    monkeypatch.setattr(SchedulingStore, "record_route", then_grant_wake)
+    run(world)
+    monkeypatch.undo()
+    assert sum(world.scheduler._launching.values()) == 0
+    assert world.scheduler.in_flight() == frozenset()
+    store_plan(world.memory, planned("x"), planned("y"))
+    world.scheduler.wake(Wake.OWNER)
+    run(world)
+    assert sum(world.scheduler._launching.values()) == 0
+    busy = world.memory.database.query(
+        "SELECT count(*) FROM route_decisions WHERE reason = 'capacity'"
+    )
+    assert int(str(busy[0][0])) <= 2  # no busy round trips
+
+
+def test_failed_cancel_settling_stops_the_scheduler(
+    layout: Layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = asyncio.Event()
+
+    async def hang(request: ProviderRequest, emit: EventSink) -> object:
+        started.set()
+        await asyncio.Event().wait()
+        return None
+
+    world = build_scheduler(layout, cloud=hang)
+    ids = store_plan(world.memory, planned("a"))
+
+    def broken(self: SchedulingStore, task_id: str) -> None:
+        raise StateError("the state database failed")
+
+    async def scenario() -> None:
+        runner = asyncio.create_task(world.scheduler.run_until_idle())
+        await started.wait()
+        monkeypatch.setattr(SchedulingStore, "settle_cancelled", broken)
+        world.scheduler.cancel_task(ids["a"])
+        with pytest.raises(StateError):
+            await runner
+
+    asyncio.run(scenario())

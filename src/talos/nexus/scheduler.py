@@ -13,7 +13,6 @@ from collections import Counter
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from talos.errors import DispatchError, StateError
 from talos.forge.capacity import CapacityLimiter
 from talos.forge.contract import ProviderStatus
 from talos.forge.dispatcher import Dispatcher, DispatchRequest
@@ -78,7 +77,7 @@ class Scheduler:
         self._signal: asyncio.Event | None = None
         self._in_flight: dict[str, asyncio.Task[None]] = {}
         self._launching: Counter[str] = Counter()
-        self._started: set[str] = set()
+        self._started: set[asyncio.Task[None]] = set()
         """Launched attempts that have not yet reserved their slot, per destination."""
         self._fault: BaseException | None = None
         self._stopping = False
@@ -212,51 +211,57 @@ class Scheduler:
             self._attempt(task_id, destination_id, request)
         )
         self._in_flight[task_id] = task
-        task.add_done_callback(lambda done: self._cleanup_unstarted(task_id, destination_id, done))
+        task.add_done_callback(lambda done: self._done(task_id, destination_id, done))
 
-    def _cleanup_unstarted(self, task_id: str, destination_id: str, done: object) -> None:
-        """A task cancelled before its first step never runs its ``finally``."""
-        if task_id in self._in_flight and task_id not in self._started:
-            self._finished(task_id, destination_id)
+    def _done(self, task_id: str, destination_id: str, task: "asyncio.Task[None]") -> None:
+        """The single place an attempt is forgotten, keyed by the asyncio task itself.
+
+        It runs only once the task has completed, so the next cycle cannot see a stale
+        entry, and a relaunch of the same task id is never mistaken for this one.
+        """
+        if task in self._started:
+            self._started.discard(task)
+        else:  # cancelled before its first step: its provisional count is dropped here
+            self._launching[destination_id] -= 1
+        if self._in_flight.get(task_id) is task:
+            del self._in_flight[task_id]
+        self.wake(Wake.ATTEMPT_ENDED)
 
     # -- one attempt ------------------------------------------------------------------------
 
     async def _attempt(self, task_id: str, destination_id: str, request: DispatchRequest) -> None:
         # The dispatcher reserves its slot before its first suspension point, so the
         # provisional count can be dropped as the call starts.
+        current = asyncio.current_task()
+        assert current is not None  # noqa: S101 - a coroutine always runs inside a task
         self._launching[destination_id] -= 1
-        self._started.add(task_id)
+        self._started.add(current)
         try:
-            result = await self._dispatcher.dispatch(request)
-        except DisclosureDeniedError as denied:
-            if denied.decision.reason in _GRANT_RESOLVABLE:
-                self._store.set_waiting(task_id, WaitReason.AWAITING_APPROVAL, destination_id)
-                self._store.record_route(task_id, destination_id, "awaiting_approval")
+            try:
+                result = await self._dispatcher.dispatch(request)
+            except DisclosureDeniedError as denied:
+                self._denied(task_id, destination_id, denied.decision.reason)
             else:
-                self._store.set_waiting(task_id, WaitReason.POLICY_BLOCKED, None)
-                self._store.record_route(task_id, None, "policy_blocked")
+                self._after(task_id, destination_id, result.status, result.retry_after_seconds)
         except asyncio.CancelledError:
             # The journal has saved the attempt interrupted, if it began. A cancellation
-            # request settles the task as cancelled; a stop leaves it for the owner.
-            with contextlib.suppress(StateError):
+            # request settles the task as cancelled; a stop leaves it for the owner. A
+            # failure to settle is a fault, never skipped (D-038).
+            try:
                 self._store.settle_cancelled(task_id)
+            except Exception as error:
+                self._fault = self._fault or error
             raise
-        except (StateError, DispatchError) as error:
-            self._fault = error
-        except Exception as error:  # an unexpected failure is a fault, never a skip
-            self._fault = error
-        else:
-            self._after(task_id, destination_id, result.status, result.retry_after_seconds)
-        finally:
-            self._finished(task_id, destination_id)
+        except Exception as error:  # every other failure, bookkeeping included, is a fault
+            self._fault = self._fault or error
 
-    def _finished(self, task_id: str, destination_id: str) -> None:
-        if task_id in self._started:
-            self._started.discard(task_id)
-        else:  # cancelled before it ran: its provisional reservation is dropped here
-            self._launching[destination_id] -= 1
-        self._in_flight.pop(task_id, None)
-        self.wake(Wake.ATTEMPT_ENDED)
+    def _denied(self, task_id: str, destination_id: str, reason: ReasonCode) -> None:
+        if reason in _GRANT_RESOLVABLE:
+            self._store.set_waiting(task_id, WaitReason.AWAITING_APPROVAL, destination_id)
+            self._store.record_route(task_id, destination_id, "awaiting_approval")
+        else:
+            self._store.set_waiting(task_id, WaitReason.POLICY_BLOCKED, None)
+            self._store.record_route(task_id, None, "policy_blocked")
 
     def _after(
         self,
@@ -287,15 +292,18 @@ class Scheduler:
     # -- owner decisions --------------------------------------------------------------------
 
     def cancel_task(self, task_id: str) -> None:
-        """Record the request first, then stop any worker still running for it."""
-        self._stop_workers(self._store.request_cancel(task_id).cancelling)
+        """Record the request first, then stop any worker still running for it, including
+        an attempt launched but not yet started for a task now cancelled."""
+        outcome = self._store.request_cancel(task_id)
+        self._stop_workers(outcome.cancelled + outcome.cancelling)
 
     def cancel_goal(self, goal_id: str) -> None:
-        self._stop_workers(self._store.cancel_goal(goal_id).cancelling)
+        outcome = self._store.cancel_goal(goal_id)
+        self._stop_workers(outcome.cancelled + outcome.cancelling)
 
     def _stop_workers(self, task_ids: tuple[str, ...]) -> None:
         for task_id in task_ids:
-            task = self._in_flight.get(task_id)
+            task = self._in_flight.get(task_id)  # also launched tasks that have not started
             if task is not None:
                 task.cancel()
         self.wake(Wake.CANCEL)
@@ -305,7 +313,8 @@ class Scheduler:
         self.wake(Wake.OWNER)
 
     def abandon(self, task_id: str) -> None:
-        self._stop_workers(self._store.abandon(task_id).cancelling)
+        outcome = self._store.abandon(task_id)
+        self._stop_workers(outcome.cancelled + outcome.cancelling)
 
     def clear_destination(self, destination_id: str) -> None:
         self._store.clear_destination(destination_id)
