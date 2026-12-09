@@ -7,13 +7,16 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from talos.config import Installation, load_installation
-from talos.errors import LedgerError, TalosError
+from talos.errors import LedgerError, StateError, TalosError
+from talos.forge.capacity import CapacityLimiter
 from talos.forge.ledger import RunLedger, RunRecord
 from talos.forge.processes import probe_group
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
-from talos.memory.recovery import damaged_content, open_memory
+from talos.memory.recovery import Memory, damaged_content, open_memory
 from talos.memory.retention import purge
+from talos.memory.scheduling import SchedulingStore
+from talos.nexus.status import task_status
 from talos.sentinel.authorizer import utc_now
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
@@ -50,6 +53,17 @@ def main(
     grants.add_subparsers(dest="action", required=True).add_parser(
         "revoke-all", help="revoke every usable grant"
     ).add_argument("--config", dest="path", help="config file (default: $TALOS_CONFIG)")
+    for group, actions_ in (
+        ("task", ("retry", "abandon", "cancel")),
+        ("goal", ("cancel", "show")),
+        ("destination", ("clear",)),
+    ):
+        sub = commands.add_parser(group, help=f"owner decisions for a {group}; stop TALOS first")
+        sub_actions = sub.add_subparsers(dest="action", required=True)
+        for name in actions_:
+            entry = sub_actions.add_parser(name)
+            entry.add_argument("target", help=f"{group} id")
+            entry.add_argument("--config", dest="path", help="config file (default: $TALOS_CONFIG)")
     args = parser.parse_args(argv)
 
     path = args.path or (os.environ if env is None else env).get("TALOS_CONFIG")
@@ -64,6 +78,8 @@ def main(
             return _state(installation, args.action)
         if args.command == "grants":
             return _revoke_all(installation)
+        if args.command in ("task", "goal", "destination"):
+            return _decide(installation, args.command, args.action, args.target)
     except TalosError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
@@ -119,6 +135,53 @@ def _state(installation: Installation, action: str) -> int:
         return 0
     finally:
         memory.close()
+
+
+def _decide(installation: Installation, group: str, action: str, target: str) -> int:
+    root = installation.roots.state
+    memory = open_memory(root)
+    try:
+        store = SchedulingStore(memory.database, memory.content, utc_now)
+        if group == "destination":
+            store.clear_destination(target)
+            print(f"cleared {target}")
+        elif group == "goal" and action == "show":
+            _show_goal(root, memory, store, target)
+        elif action == "retry":
+            store.retry(target)
+            print(f"retried {target}")
+        else:
+            if action == "abandon":
+                outcome = store.abandon(target)
+                print(f"abandoned {target}")
+            elif group == "goal":
+                outcome = store.cancel_goal(target)
+            else:
+                outcome = store.request_cancel(target)
+            for task_id in outcome.cancelled:
+                print(f"cancelled {task_id}")
+            for task_id in outcome.cancelling:
+                print(f"cancel requested {task_id} (it was running)")
+        return 0
+    finally:
+        memory.close()
+
+
+def _show_goal(root: Path, memory: Memory, store: SchedulingStore, goal_id: str) -> None:
+    rows = memory.database.query(
+        "SELECT task_id FROM tasks WHERE goal_id = ? ORDER BY created_at, task_id", (goal_id,)
+    )
+    if not rows:
+        raise StateError("the goal does not exist or has no tasks")
+    ledger = RunLedger.open(root)
+    try:
+        held = CapacityLimiter(ledger).is_held
+        for (task_id,) in rows:
+            facts = store.facts(str(task_id))
+            text = task_status(facts, held, store.last_destination(facts.task_id))
+            print(f"{facts.task_id}  {facts.role}  {text}")
+    finally:
+        ledger.close()
 
 
 def _revoke_all(installation: Installation) -> int:
