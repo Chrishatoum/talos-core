@@ -6,6 +6,7 @@ methods are synchronous, so a reservation is atomic on one event loop.
 """
 
 from collections import Counter
+from collections.abc import Callable
 
 from talos.forge.ledger import RunLedger
 
@@ -16,14 +17,22 @@ DEFAULT_PER_DESTINATION = 1
 class Slot:
     """One reservation. Closing it more than once has no further effect."""
 
-    def __init__(self, live: Counter[str], destination_id: str) -> None:
+    def __init__(
+        self,
+        live: Counter[str],
+        destination_id: str,
+        on_release: Callable[[str], None] | None = None,
+    ) -> None:
         self._live = live
         self._destination_id: str | None = destination_id
+        self._on_release = on_release
 
     def close(self) -> None:
         if self._destination_id is not None:
-            self._live[self._destination_id] -= 1
-            self._destination_id = None
+            destination_id, self._destination_id = self._destination_id, None
+            self._live[destination_id] -= 1
+            if self._on_release is not None:
+                self._on_release(destination_id)
 
 
 class CapacityLimiter:
@@ -43,6 +52,8 @@ class CapacityLimiter:
         records = ledger.records() if ledger else ()
         self._held = {record.run_id: record.destination_id for record in records}
         self._hold_everything = ledger.unreadable if ledger else False
+        self.on_release: Callable[[str], None] | None = None
+        """Called with the destination whenever a live slot closes (a scheduler wake-up)."""
 
     @property
     def ledger(self) -> RunLedger | None:
@@ -58,7 +69,18 @@ class CapacityLimiter:
         ):
             return None
         self._live[destination_id] += 1
-        return Slot(self._live, destination_id)
+        return Slot(self._live, destination_id, self.on_release)
+
+    def has_room(
+        self, destination_id: str, *, pending_here: int = 0, pending_total: int = 0
+    ) -> bool:
+        """Whether ``try_reserve`` would succeed after ``pending`` reservations still to be
+        made (here, and in total). Reserves nothing."""
+        return not (
+            self.is_held(destination_id)
+            or self._live[destination_id] + pending_here >= self._per_destination
+            or self._live.total() + pending_total + len(self._held) >= self._total
+        )
 
     def hold(self, destination_id: str, run_id: str) -> None:
         """Cleanup of a run is unconfirmed: disable the destination and keep a slot."""
