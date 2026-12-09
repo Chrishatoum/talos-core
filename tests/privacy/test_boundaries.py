@@ -215,3 +215,56 @@ def test_sentinel_and_forge_do_not_import_memory() -> None:
             assert not any(
                 m == "talos.memory" or m.startswith("talos.memory.") for m in imports(tree)
             ), path
+
+
+# Phase 4: planning and scheduling stay above the delivery route, and nothing starts the
+# scheduler (D-033).
+
+
+def importers_of(sources: Sources, prefixes: tuple[str, ...]) -> set[str]:
+    return {
+        name
+        for name, tree in sources
+        if any(m == p or m.startswith(p + ".") for m in imports(tree) for p in prefixes)
+    }
+
+
+def scheduler_builders(sources: Sources) -> set[str]:
+    return {
+        name
+        for name, tree in sources
+        if name != "scheduler.py"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "attr", getattr(node.func, "id", "")) == "Scheduler"
+    }
+
+
+def package(name: str) -> Sources:
+    return [(path.name, tree) for path, tree in trees(SRC / name)]
+
+
+def test_atlas_imports_neither_memory_nor_nexus() -> None:
+    assert importers_of(package("atlas"), ("talos.memory", "talos.nexus")) == set()
+
+
+@pytest.mark.parametrize("name", ["forge", "sentinel"])
+def test_delivery_route_imports_neither_atlas_nor_nexus(name: str) -> None:
+    assert importers_of(package(name), ("talos.atlas", "talos.nexus")) == set()
+
+
+def test_nothing_in_the_application_starts_a_scheduler() -> None:
+    assert scheduler_builders([(path.name, tree) for path, tree in trees(SRC)]) == set()
+
+
+@pytest.mark.parametrize(
+    ("rule", "source"),
+    [
+        (lambda s: importers_of(s, ("talos.nexus",)), "from talos.nexus.router import route"),
+        (lambda s: importers_of(s, ("talos.memory",)), "import talos.memory.records"),
+        (scheduler_builders, "Scheduler(dispatcher, store)"),
+        (scheduler_builders, "from talos.nexus import scheduler\nscheduler.Scheduler()"),
+    ],
+)
+def test_phase_4_rules_detect_a_violation(rule: Rule, source: str) -> None:
+    assert rule([("service.py", ast.parse(source))]) == {"service.py"}

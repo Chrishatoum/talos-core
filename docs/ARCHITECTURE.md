@@ -27,10 +27,10 @@ talos-core/
     config.py
     models.py
     errors.py
-    __main__.py  # check-config, runs, state, grants
+    __main__.py  # check-config, runs, state, grants, task, goal, destination
     service.py   # Later: application service
-    atlas/       # Planning
-    nexus/       # Scheduling and routing
+    atlas/       # Planning: trusted plans and their validation
+    nexus/       # Scheduling and routing: readiness, router, requests, scheduler, status
     forge/       # Provider adapters and execution
     council/     # Validation and independent review
     sentinel/    # Policy and privacy gateway
@@ -77,7 +77,7 @@ The storage contract and classifications in SAFETY.md are normative. A trusted p
 
 
 ### Implementation status
-Phase 0 implements the labels, policy, disclosure grants (in memory; durable since Phase 3), storage root checks, configuration and vault reading. Phase 1 adds the provider contract and dispatcher. Phase 3 adds durable memory in `memory/` (see Persistence). Phase 2 adds the execution engine in `forge/`: the dispatcher reserves capacity, an executor records each run and starts a supervisor, and the supervisor owns one process group; capacity returns only on evidence of cleanup. Only fake providers and a fake program exercise it; no real adapter exists. All of this runs inside one process and are not operating-system isolation. See THREAT_MODEL.md and PROGRESS.md.
+Phase 0 implements the labels, policy, disclosure grants (in memory; durable since Phase 3), storage root checks, configuration and vault reading. Phase 1 adds the provider contract and dispatcher. Phase 3 adds durable memory in `memory/` (see Persistence). Phase 4 adds trusted plans (`atlas/`) and the scheduler (`nexus/`): a plan is validated and stored in one transaction; readiness, waiting reasons and routing decisions are recorded in SQLite and recomputed after a restart; the router is a pure function of the task's effective label (derived from every item it would send), capabilities and destination pauses; each dispatch is built from stored text and the exact dependency drafts the plan declares; cancellation and destination holds are shown separately; nothing is retried without the owner. The scheduler is a library only (D-033). Phase 2 adds the execution engine in `forge/`: the dispatcher reserves capacity, an executor records each run and starts a supervisor, and the supervisor owns one process group; capacity returns only on evidence of cleanup. Only fake providers and a fake program exercise it; no real adapter exists. All of this runs inside one process and are not operating-system isolation. See THREAT_MODEL.md and PROGRESS.md.
 
 ## Branding and deployment model
 

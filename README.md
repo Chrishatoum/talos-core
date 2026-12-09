@@ -5,11 +5,13 @@
 A single-user, self-hosted assistant for study, personal knowledge, scheduling, writing and ordinary software development. Submit goals via Telegram; execute bounded tasks through interchangeable official AI CLIs; independently verify outputs; require human review for consequential decisions and authorization for external actions.
 
 ## Development setup
-Phases 0 to 3 provide privacy foundations, a provider contract, an execution engine that
-runs a fake program under supervision, and durable memory: a SQLite database that records
-goals, tasks, attempts, decisions and disclosure grants, so a restart shows what finished and
-what was interrupted (macOS tested; Ubuntu unverified). There are no real provider adapters,
-operating system isolation, planner, scheduler or Telegram. See
+Phases 0 to 4 provide privacy foundations, a provider contract, an execution engine that
+runs a fake program under supervision, durable memory (a SQLite database of goals, tasks,
+attempts, decisions and disclosure grants), and a scheduler that runs validated plans with
+fake workers: ready tasks run in parallel within capacity, each routed by fixed rules, with a
+recorded reason whenever one waits (macOS tested; Ubuntu unverified). There are no real
+provider adapters, operating system isolation, model-based planning or Telegram, and no
+command starts the scheduler. See
 [docs/PROVIDERS.md](docs/PROVIDERS.md) for CLI findings, including open terms questions.
 
 Requires Git, Python 3.12+ and [uv](https://docs.astral.sh/uv/). The first sync downloads dependencies.

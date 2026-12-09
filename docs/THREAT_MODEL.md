@@ -1,4 +1,4 @@
-# Threat model (Phases 0 to 3)
+# Threat model (Phases 0 to 4)
 
 ## Assets
 Vault documents; credentials; runtime state; policy and configuration; the integrity of
@@ -57,6 +57,21 @@ isolation.
 | Disk theft, backup exposure | **Open** | Encryption and backup handling (Phase 8). |
 
 ## Known limitations
+- Phase 4: "Cancelled · destination held" means the attempt's destination has a run whose
+  cleanup is unconfirmed. Run records are not tied to attempts, so it does not prove this
+  exact worker is still alive, and a hold from an earlier run on the same destination also
+  shows.
+- Phase 4: a task waits for its chosen destination when that destination is busy, even if
+  another eligible destination is idle (D-035). Paused destinations are skipped.
+- Phase 4: a grant changed outside the running scheduler is noticed only when the caller wakes
+  it (no command runs the scheduler yet). A denied task is not checked again until a grant
+  change or an owner decision.
+- Phase 4: fairness is bounded by aging (one point per 10 minutes, capped at 9), not exact.
+  Tasks that become ready at the same moment with the same priority run in id order.
+- Phase 4: any database or state error stops the scheduler and is raised; in-flight work is
+  cancelled and its attempts recorded interrupted. Damaged content is reported per task as
+  `content_damaged` and only the owner resolves it.
+- Phase 4: vault files cannot yet be task inputs; only stored task text and dependency drafts.
 - Labels are only as correct as whoever writes the manifest. Nothing detects a secret
   mislabelled PUBLIC.
 - Anyone who can run code in the process can create grants. There is no owner

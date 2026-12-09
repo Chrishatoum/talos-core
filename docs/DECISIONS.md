@@ -118,3 +118,16 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | D-036 | Routing uses the label derived from every dispatch item, including dependency drafts; `awaiting_approval` only when a grant can resolve the denial, `policy_blocked` for floors and scope; the instruction and criteria count toward the 32-item limit. | A public task can depend on a restricted draft. |
 | D-037 | Cancellation and cleanup are shown separately (Cancelling, Cancelled, Cancelled · destination held while the destination is held, also after restart); whichever of completion and interruption commits first wins; propagation keeps completed drafts and attempt history. A self-contained HTML replay of a synthetic run is approved as a separate follow-up. | Settling a task must not claim the worker has exited. |
 | D-038 | Plan review: database and content errors are reported, never skipped (damaged content is the waiting reason `content_damaged`; any other state error stops the scheduler and is raised). The status reads "Cancelled · destination held" because cleanup is tracked per destination, not per attempt. | Owner review of the Phase 4 plan, 2026-12-09. |
+
+## Implementation choices made during Phase 4 (awaiting owner review)
+
+| ID | Choice | Rationale |
+|---|---|---|
+| I-034 | `Plan.goal` is `atlas.plan.PlannedGoal`, a copy of the memory `Goal` fields. | `atlas` may not import `memory`. |
+| I-035 | `goals.scope` may be empty only for rows from before Phase 4; such goals' tasks are `policy_blocked`. | A Phase 3 goal has no declared scope to check against. |
+| I-036 | Cancellation and abandonment return the tasks now cancelled and the running ones still being stopped; cancelling a failed or interrupted task ends it as cancelled. | The scheduler must stop running workers; cancelling is an owner decision. |
+| I-037 | Task facts carry whether the task's own text and each input draft are intact, so readiness stays a pure function. Content that fails between that check and the read is a fault. | Damage is reported as `content_damaged`; everything else stops the scheduler (D-038). |
+| I-038 | Only `awaiting_approval`, `policy_blocked` and `input_too_large` persist across cycles; the other reasons are recomputed every cycle. | Capacity, pauses and dependencies change on their own. |
+| I-039 | The capacity limiter gains a release callback and `has_room`; the scheduler counts launched attempts that have not yet reserved a slot. | One cycle must not launch more than capacity allows, and a freed slot is a wake-up. |
+| I-040 | `run_until_idle` does not wait for timers (tests advance the clock and wake the scheduler); `run` arms a real timer at the earliest cooldown end. | Deterministic tests without sleeping. |
+| I-041 | Clearing a destination removes its pause row; no clearing history is kept. | The plan named no history table; a later phase can add one. |

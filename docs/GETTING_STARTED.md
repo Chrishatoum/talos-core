@@ -42,6 +42,24 @@ and take `--config <config>`. None starts work or creates a grant.
 If the database is damaged or missing beside leftover files, TALOS stops and repairs nothing:
 restore from your own copy, or move the leftovers aside deliberately. To start over on purpose, also delete `memory/initialized`; the spent-grant history is then gone, so only do this when you mean to discard it.
 
+## Tasks, goals and destinations
+These commands also need TALOS stopped, take `--config <config>`, start no work and create no
+grant. Output holds ids, roles, states, reasons and destinations only.
+
+- `python -m talos goal show <goal id>`: one line per task with its status, for example
+  `Pending: awaiting_approval (fake-cloud)`, `Cancelling`, or `Cancelled · destination held`
+  (the attempt's destination has a run whose cleanup is unconfirmed; see "Releasing a held
+  run" below).
+- `python -m talos task retry <task id>`: a failed or interrupted task returns to pending with
+  one more attempt (at most 10). Its next attempt needs a fresh disclosure check, so a spent
+  single-use grant must be granted again. Nothing is retried without this command.
+- `python -m talos task abandon <task id>`: ends a failed or interrupted task; tasks that
+  depend on it are cancelled.
+- `python -m talos task cancel <task id>` and `goal cancel <goal id>`: cancel unfinished work
+  and everything that depends on it. Finished drafts and attempt history are kept.
+- `python -m talos destination clear <destination id>`: removes a pause left by an
+  authentication error or a rate limit that gave no delay.
+
 ## Releasing a held run
 TALOS holds a destination when it cannot prove that a run's processes are gone: it then
 refuses work for it as `busy`, also after a restart. Nothing releases it automatically, and
