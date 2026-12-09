@@ -33,6 +33,7 @@ _SETTINGS = (
     "PRAGMA secure_delete=ON",
 )
 _SIDECARS = ("-wal", "-shm", "-journal")
+_FOREIGN_KEYS_OFF = "-- talos: foreign-keys-off"
 _MARKER = "initialized"
 """Written once the first migration has committed. Its presence means a database existed."""
 
@@ -222,6 +223,23 @@ class Database:
         return [(int(v), str(c)) for v, c in rows]
 
     def _apply(self, version: int, checksum: str, sql: str) -> None:
+        if not sql.startswith(_FOREIGN_KEYS_OFF + "\n"):
+            self._apply_in_transaction(version, checksum, sql)
+            return
+        # SQLite ignores this switch inside a transaction, so it is set before one opens, and
+        # restored whatever happens. References are checked before the commit.
+        connection = self._conn()
+        with self._translated():
+            connection.execute("PRAGMA foreign_keys=OFF")
+        try:
+            self._apply_in_transaction(version, checksum, sql, check_references=True)
+        finally:
+            with self._translated():
+                connection.execute("PRAGMA foreign_keys=ON")
+
+    def _apply_in_transaction(
+        self, version: int, checksum: str, sql: str, *, check_references: bool = False
+    ) -> None:
         with self.transaction():
             self.execute(
                 "CREATE TABLE IF NOT EXISTS schema_migrations ("
@@ -235,6 +253,8 @@ class Database:
                 "INSERT INTO schema_migrations (version, checksum, applied_at) VALUES (?, ?, ?)",
                 (version, checksum, datetime.now(UTC).isoformat()),
             )
+            if check_references and self.query("PRAGMA foreign_key_check"):
+                raise StateError("a migration left a record that refers to one that does not exist")
 
     @property
     def version(self) -> int:

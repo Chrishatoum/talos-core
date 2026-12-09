@@ -1,7 +1,7 @@
 """Manual purge of expired content and history. Nothing here runs unless the owner asks.
 
-A goal has ended when it has tasks and every one of them is ``draft_ready``, ``failed`` or
-``cancelled``; it ended when the last of them did. Unfinished goals, and goals with an
+A goal has ended when it has tasks and every one of them is ``draft_ready``, ``cancelled`` or
+``abandoned``; it ended when the last of them did. Unfinished goals, and goals with an
 interrupted task, are never touched. Spent and revoked grant ids are kept for good.
 Deleted content is not securely erased: copies may remain on disk or in backups.
 """
@@ -16,7 +16,7 @@ from talos.memory.records import parse_time
 
 CONTENT_AGE = timedelta(days=30)
 HISTORY_AGE = timedelta(days=180)
-_ENDED = frozenset({"draft_ready", "failed", "cancelled"})
+_ENDED = frozenset({"draft_ready", "cancelled", "abandoned"})  # failed waits for the owner
 
 
 @dataclass(frozen=True)

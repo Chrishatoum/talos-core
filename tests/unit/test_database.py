@@ -44,7 +44,7 @@ def raw(state: Path) -> sqlite3.Connection:
 
 
 def test_new_database_has_current_version(db: Database) -> None:
-    assert db.version == 1
+    assert db.version == 2
     assert db.pending == 0
     assert db.problems() == ()
     tables = {row[0] for row in db.query("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -182,7 +182,7 @@ def test_check_mode_creates_nothing(state: Path) -> None:
     Database.open(state).close()
     before = sorted(p.name for p in (state / "memory").iterdir())
     checked = Database.open(state, migrate=False)
-    assert checked.version == 1
+    assert checked.version == 2
     checked.close()
     assert sorted(p.name for p in (state / "memory").iterdir()) == before
 
@@ -516,7 +516,7 @@ def test_check_mode_leaves_a_rollback_journal_database_unchanged(state: Path) ->
     base = state / "memory"
     before = {p.name: p.read_bytes() for p in base.iterdir() if p.is_file()}
     checked = Database.open(state, migrate=False)
-    assert checked.version == 1
+    assert checked.version == 2
     assert checked.problems() == ()
     with pytest.raises(StateError):
         checked.execute("DELETE FROM content")

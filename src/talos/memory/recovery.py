@@ -63,6 +63,13 @@ def reconcile(database: Database, clock: Clock) -> int:
             "UPDATE executions SET state = 'interrupted', ended_at = ? WHERE state = 'calling'",
             (timestamp(clock),),
         )
+        # The owner already asked to cancel these, so they settle as cancelled. The attempt
+        # record stays interrupted: it may have reached the worker.
+        database.execute(
+            "UPDATE tasks SET state = 'cancelled', ended_at = ?, ready_since = NULL"
+            " WHERE state = 'running' AND cancel_requested_at IS NOT NULL",
+            (timestamp(clock),),
+        )
         database.execute("UPDATE tasks SET state = 'interrupted' WHERE state = 'running'")
         return marked
 

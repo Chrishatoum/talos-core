@@ -23,6 +23,7 @@ class TaskState(StrEnum):
     FAILED = "failed"
     INTERRUPTED = "interrupted"
     CANCELLED = "cancelled"
+    ABANDONED = "abandoned"
 
 
 UNFINISHED = (TaskState.PENDING, TaskState.RUNNING, TaskState.INTERRUPTED)
