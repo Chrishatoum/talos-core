@@ -286,13 +286,26 @@ class Scheduler:
 
     # -- owner decisions --------------------------------------------------------------------
 
+    def cancel_task(self, task_id: str) -> None:
+        """Record the request first, then stop any worker still running for it."""
+        self._stop_workers(self._store.request_cancel(task_id).cancelling)
+
+    def cancel_goal(self, goal_id: str) -> None:
+        self._stop_workers(self._store.cancel_goal(goal_id).cancelling)
+
+    def _stop_workers(self, task_ids: tuple[str, ...]) -> None:
+        for task_id in task_ids:
+            task = self._in_flight.get(task_id)
+            if task is not None:
+                task.cancel()
+        self.wake(Wake.CANCEL)
+
     def retry(self, task_id: str) -> None:
         self._store.retry(task_id)
         self.wake(Wake.OWNER)
 
     def abandon(self, task_id: str) -> None:
-        self._store.abandon(task_id)
-        self.wake(Wake.OWNER)
+        self._stop_workers(self._store.abandon(task_id).cancelling)
 
     def clear_destination(self, destination_id: str) -> None:
         self._store.clear_destination(destination_id)
