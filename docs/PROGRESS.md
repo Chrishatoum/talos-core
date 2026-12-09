@@ -382,12 +382,76 @@ interrupted tasks kept until Phase 4). Live providers and personal data stay beh
 isolation gate; the ambiguous slow start still blocks automatic retries.
 
 ## Phase 4: Planning, scheduler and router
-**Status: design revised after owner review (D-030 to D-037); implementation plan
-(`docs/design/phase-4-plan.md`) approved on 2026-12-09 with two changes (D-038). Built in one
-session with one final reviewer; fake workers only.**
-`docs/design/phase-4-scheduler.md`. A separate proposal for a local dashboard preview of a
-synthetic run is in `docs/design/dashboard-preview.md`: approved as a separate follow-up
-(offline HTML replay), outside Phase 4 sign-off.
+**Status: implemented on branch `phase-4` (local, not pushed); awaiting owner review.**
+Design and plan: `docs/design/phase-4-scheduler.md` (D-030 to D-038),
+`docs/design/phase-4-plan.md`. Trusted plans and fake workers only; no command starts the
+scheduler. Development is on macOS; Ubuntu is unverified. The dashboard preview
+(`docs/design/dashboard-preview.md`) is approved as a separate follow-up and not built.
+
+### Changes
+- Migration 0002 (tasks rebuilt with foreign keys off, checked before commit): `abandoned`,
+  waiting reasons with the destination waited for, `ready_since`, cancellation requests,
+  `task_inputs`, `route_decisions`, `destination_states`, `task_events`.
+- `atlas/plan.py`: trusted plans and validation. `memory/plans.py`: stored in one transaction.
+- `memory/scheduling.py`: facts, waits, routes, pauses, cancellation with propagation, retry,
+  abandon. `nexus/`: readiness, effective-label routing, requests from stored content, the
+  scheduler, task status (including "Cancelled · destination held").
+- Commands: `task retry|abandon|cancel`, `goal cancel|show`, `destination clear`.
+
+### Test results (2026-12-09, macOS, fresh clone of `908794c`, empty uv cache)
+| Command | Result |
+|---|---|
+| `uv sync --locked` | exit 0 |
+| `uv run --locked pytest` (Python 3.12) | 1042 passed |
+| `uv run --locked ruff check .` / `ruff format --check .` | clean / 148 files formatted |
+| `uv run --locked mypy` | no issues in 124 source files |
+| `git diff --check 6d9490c..HEAD` | clean |
+| `pytest` on Python 3.14 | 1042 passed |
+| Restart tests (Phase 3 and scheduler), 20 runs | 16 passed each time |
+| Scheduler and cancellation tests, 20 runs | 32 passed each time |
+
+The commit after this clone changes this file only. Twelve deliberate breakages were each
+caught by a test: launching twice, effective-label routing, approval versus policy waits, no
+reroute when busy, aging, cancellation settling, the destination-held status, errors reported
+instead of skipped, the completion race, propagation sparing ended tasks, the migration's
+foreign-key check, and damaged content.
+
+### Acceptance criteria (PHASES.md)
+| Criterion | Result | Evidence |
+|---|---|---|
+| Parallel independent branches, dependency ordering | Met | `test_parallel_branches_overlap`, `test_chain_runs_in_dependency_order`, diamond test |
+| Cycle rejection | Met | `test_invalid_plan_is_refused` |
+| Cancellation propagation | Met | `test_cancellation.py`, `test_scheduling_records.py` |
+| Unavailable-provider pause | Met | cooldown, rate-limit and auth-error tests |
+| Fair scheduling | Met | `test_older_low_priority_task_wins_a_slot_under_sustained_load` |
+| Classification and destination before dispatch; no local-only cloud fallback | Met | plan label checks, router floors, Sentinel at dispatch |
+
+### Final review (one fresh reviewer, whole branch)
+Privacy routing, the migration and history preservation held. Fixed, each with a test that
+failed first:
+- **Critical:** errors while recording a cooldown or denial after a dispatch were lost; they
+  now stop the scheduler and are raised.
+- **Important:** cancelling a task right after launch faulted the scheduler; launched but
+  unstarted attempts are now stopped too.
+- **Important:** a done-callback race could lose a running attempt and drive the launch count
+  negative, causing busy round trips; attempts are tracked by their asyncio task and cleaned
+  up in one place after they finish.
+- **Re-graded to Important:** a failure while settling a cancelled task was suppressed; it is
+  now a fault.
+
+**Deferred minors:** a second fault during cancel-all is dropped; `stop()` before `run()`
+starts is lost; plans accept empty or non-UTF-8 text, which faults at dispatch; `destination
+clear` removes any pause, with no `cleared` event; route rows are written for
+`input_too_large` and `content_damaged`; each cycle re-hashes every pending task's content.
+
+### Rulings and choices awaiting review
+I-034 to I-041 in DECISIONS.md. `goal show` reconciles on open like the other state commands.
+
+### Limitations
+See THREAT_MODEL.md, Phase 4 entries.
+
+### Approval
+Awaiting owner review.
 
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and
