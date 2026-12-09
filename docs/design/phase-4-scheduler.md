@@ -52,7 +52,7 @@ finished, which are waiting and why, and which were interrupted and need the own
 | D-034 | Approach | SQLite drives the scheduler. Task state and routing decisions are durable; worker handles, timers and wake-up signals stay in memory. |
 | D-035 | The six builder choices | Accepted: no reroute when busy, recording the destination waited for; failed tasks block purging until resolved or abandoned; aging of one point per 10 minutes up to 9, with `ready_since` kept across restarts and capacity waits; the pause rules, with a rate limit that reports no delay pausing until the owner clears it; vault inputs deferred; the table rebuild with foreign keys off outside the transaction, checked before commit and restored on success or failure. |
 | D-036 | Routing on inputs | Route on the label derived from every dispatch item, including dependency drafts. `awaiting_approval` only when a grant can resolve the denial; floors and scope failures are `policy_blocked`. The instruction and criteria count toward the 32-item limit. |
-| D-037 | Cancellation and cleanup | Shown separately: Cancelling, Cancelled, and Cancelled · cleanup unconfirmed while the destination is held, also after a restart. Whichever of completion and interruption commits first wins. Propagation keeps completed drafts and attempt history. |
+| D-037 | Cancellation and cleanup | Shown separately: Cancelling, Cancelled, and Cancelled · destination held while the destination is held, also after a restart. Whichever of completion and interruption commits first wins. Propagation keeps completed drafts and attempt history. |
 
 ## Approaches
 | Approach | Trade-off | Outcome |
@@ -112,6 +112,9 @@ recomputed.
 **Waiting reasons** form a closed set, stored on pending tasks and recomputed after a restart:
 - `dependencies`: a needed dependency has not produced its draft.
 - `dependency_unresolved`: a dependency failed or was interrupted and waits for the owner.
+- `content_damaged`: the task's own text or an input draft is missing or altered. It is
+  reported, never skipped, and only the owner can resolve it.
+- Any other database or state error stops the scheduler and is raised to its caller.
 - `awaiting_approval`: Sentinel's last denial is one a grant can resolve (a standing or
   single-use grant is required). The waiting destination is recorded (D-032).
 - `policy_blocked`: a denial no grant can resolve, such as a locality floor, an
@@ -251,7 +254,7 @@ Cancellation and worker cleanup are two separate facts, and both are shown (D-03
   becomes `cancelled`.
 - **Cleanup.** Separately, the attempt's destination is either free or held by a run whose
   cleanup Phase 2 could not confirm. A cancelled task whose last attempt went to a held
-  destination is shown as **Cancelled · cleanup unconfirmed**. After a restart the same rule
+  destination is shown as **Cancelled · destination held**. After a restart the same rule
   applies, from the run records that Phase 2 keeps on disk. The hold lasts until the owner
   releases the run. "Cancelled" alone never claims that the worker has exited.
   The link is by destination: Phase 2 run records are not tied to attempts. With the default
@@ -311,7 +314,7 @@ As in Phase 3, rows hold ids, closed values, times, digests and counts only.
   stopped.
 - **Fairness is approximate.** It is bounded by the aging rate, not exact.
 - **Cleanup is linked by destination.** Phase 2 run records are not tied to attempts, so
-  "cleanup unconfirmed" means the attempt's destination is held, not that this exact worker
+  "destination held" means the attempt's destination is held, not that this exact worker
   is known to be alive.
 - **No reroute on load.** Not moving work when the chosen destination is busy keeps routing
   predictable, but a task can wait while another eligible destination sits idle.
@@ -329,7 +332,7 @@ Trusted plans and fake workers only.
 | Routing | a public task with a `RESTRICTED` or unlabelled input draft routes only to a local destination; floors; capability; pause and cooldown; preference and tie order; no reroute on busy; local-only never cloud |
 | Launch | two simultaneous wake-ups give one attempt; busy leaves the task waiting and spends nothing |
 | Approval | grant-resolvable denial waits as `awaiting_approval` and a grant wakes and dispatches it; a floor or scope denial waits as `policy_blocked` and a grant does not wake it; neither uses the attempt |
-| Cancellation | pending and waiting; running (Cancelling, then Cancelled); Cancelled · cleanup unconfirmed while held, also after a restart; completion winning the race keeps its draft and records `cancel_after_completion`; interruption winning refuses a late outcome; propagation leaves ended tasks, drafts and attempts untouched |
+| Cancellation | pending and waiting; running (Cancelling, then Cancelled); Cancelled · destination held while held, also after a restart; completion winning the race keeps its draft and records `cancel_after_completion`; interruption winning refuses a late outcome; propagation leaves ended tasks, drafts and attempts untouched |
 | Owner | retry (new attempt, fresh check); abandon cascades; budget limit; clear a pause |
 | Unavailable | five-minute cooldown, then waiting tasks resume on the timer without retrying the failed attempt; rate limit with and without a delay; `auth_error` until cleared; other destinations unaffected |
 | Fairness | under sustained high-priority load an older eligible low-priority task wins a slot within the aging bound; `ready_since` survives a restart and capacity waits |

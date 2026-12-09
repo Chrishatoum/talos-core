@@ -53,7 +53,7 @@ A slider steps through the scheduler's recorded decisions. At each step:
   `route_decisions`.
 - **Waiting:** each pending task's waiting reason and the destination it waits for, in plain
   words.
-- **Cancellation:** Cancelling, Cancelled, and Cancelled · cleanup unconfirmed, kept apart.
+- **Cancellation:** Cancelling, Cancelled, and Cancelled · destination held, kept apart.
 - **Workers:** slots in use, held destinations, pauses and cooldowns.
 - **Timeline:** wake-ups and their causes, launches, `busy`, denials, cancellation requested
   versus stopped, and the end of each attempt.

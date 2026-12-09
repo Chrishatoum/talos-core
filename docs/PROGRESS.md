@@ -382,8 +382,9 @@ interrupted tasks kept until Phase 4). Live providers and personal data stay beh
 isolation gate; the ambiguous slow start still blocks automatic retries.
 
 ## Phase 4: Planning, scheduler and router
-**Status: design revised after owner review (D-030 to D-037); implementation plan awaiting
-owner review. No code.**
+**Status: design revised after owner review (D-030 to D-037); implementation plan
+(`docs/design/phase-4-plan.md`) approved on 2026-12-09 with two changes (D-038). Built in one
+session with one final reviewer; fake workers only.**
 `docs/design/phase-4-scheduler.md`. A separate proposal for a local dashboard preview of a
 synthetic run is in `docs/design/dashboard-preview.md`: approved as a separate follow-up
 (offline HTML replay), outside Phase 4 sign-off.
