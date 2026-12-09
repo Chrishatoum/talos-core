@@ -1,0 +1,73 @@
+"""Deterministic routing. A pure function: no grants, no capacity, no model call.
+
+It routes on the task's effective label, so a task fed a restricted draft is restricted.
+Sentinel still judges every item immediately before dispatch.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal
+
+from talos.atlas.plan import Role
+from talos.memory.scheduling import DestinationState, TaskFacts
+from talos.models import Classification, ContentLabel, DestinationKind
+from talos.sentinel.registry import PolicyRegistry
+
+_PROCESSORS = (DestinationKind.LOCAL_PROCESSOR, DestinationKind.CLOUD_PROVIDER)
+_LOCAL_ONLY = (Classification.RESTRICTED, None)
+
+
+@dataclass(frozen=True)
+class RoutingTable:
+    """Trusted wiring: what each destination can do, and the preferred order."""
+
+    capabilities: Mapping[str, frozenset[Role]]
+    preference: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Route:
+    destination_id: str | None
+    reason: Literal["chosen", "no_destination", "destination_paused", "policy_blocked"]
+
+
+def route(
+    facts: TaskFacts,
+    label: ContentLabel,
+    registry: PolicyRegistry,
+    table: RoutingTable,
+    states: Mapping[str, DestinationState],
+    now: datetime,
+) -> Route:
+    if not facts.scope or not label.domains <= facts.scope:
+        return Route(None, "policy_blocked")
+    if label.classification is Classification.SECRET:
+        return Route(None, "policy_blocked")
+    eligible = []
+    for destination_id, roles in table.capabilities.items():
+        destination = registry.destination(destination_id)
+        if destination is None or not destination.enabled:
+            continue
+        if destination.kind not in _PROCESSORS or facts.role not in roles:
+            continue
+        if (
+            label.classification in _LOCAL_ONLY
+            and destination.kind is not DestinationKind.LOCAL_PROCESSOR
+        ):
+            continue
+        eligible.append(destination_id)
+    if not eligible:
+        return Route(None, "no_destination")
+    rank = {d: i for i, d in enumerate(table.preference)}
+    ordered = sorted(eligible, key=lambda d: (rank.get(d, len(rank)), d))
+    open_ = [d for d in ordered if not _paused(states.get(d), now)]
+    if not open_:
+        return Route(ordered[0], "destination_paused")
+    return Route(open_[0], "chosen")
+
+
+def _paused(state: DestinationState | None, now: datetime) -> bool:
+    if state is None:
+        return False
+    return state.state == "paused" or (state.until is not None and state.until > now)
