@@ -1,0 +1,79 @@
+"""Helpers for scheduling tests: synthetic plans stored in a temporary database."""
+
+from collections.abc import Sequence
+
+from talos.atlas.plan import Plan, PlannedGoal, PlannedTask, Role
+from talos.forge.contract import ProviderStatus
+from talos.forge.journal import AttemptOutcome
+from talos.memory.plans import PlanStore
+from talos.models import Classification, ContentItem, ContentLabel
+from talos.sentinel.policy import Decision, ReasonCode
+from tests.builders import REGISTRY, label
+from tests.memory_world import MemoryWorld, new_id
+
+
+def planned(
+    key: str,
+    *deps: str,
+    inputs: Sequence[str] = (),
+    task_label: ContentLabel | None = None,
+    role: Role = Role.WRITER,
+    budget: int = 1,
+) -> PlannedTask:
+    return PlannedTask(
+        key=key,
+        role=role,
+        label=task_label or label(Classification.PUBLIC),
+        requirements=f"synthetic requirements {key}".encode(),
+        criteria=f"synthetic criteria {key}".encode(),
+        depends_on=deps,
+        inputs=tuple(inputs),
+        attempt_budget=budget,
+    )
+
+
+def store_plan(world: MemoryWorld, *tasks: PlannedTask, priority: int = 1) -> dict[str, str]:
+    plan = Plan(
+        goal=PlannedGoal(
+            goal_id=new_id(),
+            owner_id="owner",
+            domain="university",
+            priority=priority,
+            label=label(Classification.PUBLIC),
+        ),
+        goal_text=b"synthetic goal",
+        scope=frozenset({"university"}),
+        tasks=tasks,
+    )
+    return PlanStore(world.database, world.records).store(plan, REGISTRY)
+
+
+def goal_of(world: MemoryWorld, task_id: str) -> str:
+    return str(
+        world.database.query("SELECT goal_id FROM tasks WHERE task_id = ?", (task_id,))[0][0]
+    )
+
+
+def finish_with_draft(
+    world: MemoryWorld,
+    task_id: str,
+    draft: bytes = b"synthetic draft",
+    draft_label: ContentLabel | None = None,
+    status: ProviderStatus = ProviderStatus.SUCCESS,
+) -> str:
+    """Run one attempt of ``task_id`` through the journal, as the dispatcher would."""
+    decision = Decision(allowed=True, reason=ReasonCode.ALLOWED, destination_id="fake-local")
+    started = world.journal.begin(task_id, "fake-local", lambda: decision)
+    assert started.execution_id is not None
+    output = None
+    if status is ProviderStatus.SUCCESS:
+        output = ContentItem(label=draft_label or label(Classification.PUBLIC), content=draft)
+    world.journal.finish(started.execution_id, AttemptOutcome(status=status, output=output))
+    return started.execution_id
+
+
+def start_attempt(world: MemoryWorld, task_id: str) -> str:
+    decision = Decision(allowed=True, reason=ReasonCode.ALLOWED, destination_id="fake-local")
+    started = world.journal.begin(task_id, "fake-local", lambda: decision)
+    assert started.execution_id is not None
+    return started.execution_id
