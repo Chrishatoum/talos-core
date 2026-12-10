@@ -1,0 +1,53 @@
+"""The offline dashboard preview: a replay of synthetic runs, with no content and no network."""
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from tests.tools.dashboard_preview import SCENARIOS, build_preview, write_preview
+
+
+def test_every_scenario_records_frames() -> None:
+    runs = build_preview()
+    assert [run["title"] for run in runs] == [title for title, _ in SCENARIOS]
+    for run in runs:
+        assert len(run["frames"]) >= 3, run["title"]
+        for frame in run["frames"]:
+            assert {"time", "event", "tasks", "workers"} <= set(frame)
+
+
+def statuses(runs: list[dict[str, Any]], title: str) -> set[str]:
+    run = next(r for r in runs if r["title"] == title)
+    return {t["status"] for f in run["frames"] for t in f["tasks"]}
+
+
+def test_the_scenarios_show_what_they_promise() -> None:
+    runs = build_preview()
+    assert "Pending: awaiting_approval (fake-cloud)" in statuses(runs, "A grant arrives")
+    assert "Draft ready" in statuses(runs, "A grant arrives")
+    assert "Pending: capacity (fake-cloud)" in statuses(runs, "Waiting for capacity")
+    assert "Pending: destination_paused (fake-cloud)" in statuses(runs, "An unavailable worker")
+    cancelling = statuses(runs, "Cancellation")
+    assert {"Cancelling", "Cancelled · destination held", "Cancelled"} <= cancelling
+    parallel = next(r for r in runs if r["title"] == "Parallel branches")
+    assert (
+        max(sum(1 for t in f["tasks"] if t["status"] == "Running") for f in parallel["frames"]) == 2
+    )
+
+
+def test_written_page_is_offline_and_holds_no_task_text(tmp_path: Path) -> None:
+    path = write_preview(tmp_path / "preview.html")
+    page = path.read_text(encoding="utf-8")
+    assert page.startswith("<!doctype html>")
+    for forbidden in (
+        "synthetic requirements",
+        "synthetic criteria",
+        "synthetic draft",
+        "synthetic goal",
+    ):
+        assert forbidden not in page
+    assert not re.search(r"<script[^>]+src=|<link[^>]+href=|https?://|@import", page)
+    data = re.search(r'<script type="application/json" id="runs">(.*?)</script>', page, re.S)
+    assert data is not None
+    assert len(json.loads(data.group(1).replace("<\\/", "</"))) == len(SCENARIOS)

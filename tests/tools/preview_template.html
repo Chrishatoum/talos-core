@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --ink:#1d1d1f; --muted:#6b6b70; --line:#d9d9de;
+    --ready:#2f6fdf; --run:#c77700; --ok:#1f8a4c; --bad:#c0392b; --wait:#7a5cc7; --off:#8a8a8f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16161a; --card:#1f1f24; --ink:#ececf0;
+    --muted:#9a9aa3; --line:#34343c; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 14px/1.45 -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:18px 24px 6px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .note { color:var(--muted); margin:0; }
+  nav { display:flex; gap:6px; flex-wrap:wrap; padding:10px 24px; }
+  nav button { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:6px 12px; cursor:pointer; }
+  nav button.on { background:var(--ink); color:var(--bg); }
+  .bar { display:flex; align-items:center; gap:10px; padding:4px 24px 10px; }
+  .bar input { flex:1; }
+  .bar button { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:6px; padding:4px 10px; cursor:pointer; }
+  main { display:grid; grid-template-columns: 1fr 320px; gap:16px; padding:0 24px 24px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .event { font-weight:600; margin-bottom:10px; }
+  .graph { position:relative; }
+  .cols { display:flex; gap:40px; align-items:flex-start; position:relative; z-index:1; }
+  .col { display:flex; flex-direction:column; gap:14px; }
+  .task { width:220px; border:1px solid var(--line); border-left:5px solid var(--off); border-radius:8px; padding:8px 10px; background:var(--card); }
+  .task .k { font-weight:600; }
+  .task .s { margin-top:2px; }
+  .task .m { color:var(--muted); font-size:12px; }
+  .pending { border-left-color:var(--wait); } .pending.ready { border-left-color:var(--ready); }
+  .running { border-left-color:var(--run); } .draft_ready { border-left-color:var(--ok); }
+  .failed, .interrupted { border-left-color:var(--bad); } .cancelled, .abandoned { border-left-color:var(--off); }
+  svg.links { position:absolute; inset:0; width:100%; height:100%; z-index:0; pointer-events:none; }
+  svg.links path { fill:none; stroke:var(--line); stroke-width:2; }
+  svg.links path.input { stroke:var(--ready); stroke-dasharray:5 4; }
+  .worker { border-bottom:1px solid var(--line); padding:8px 0; }
+  .worker:last-child { border-bottom:none; }
+  .slots { display:flex; gap:4px; margin:4px 0; }
+  .slot { width:18px; height:10px; border-radius:3px; background:var(--line); }
+  .slot.used { background:var(--run); }
+  .tag { display:inline-block; font-size:12px; padding:1px 7px; border-radius:999px; margin-right:4px; }
+  .tag.held { background:var(--bad); color:#fff; } .tag.pause { background:var(--wait); color:#fff; }
+  ol.log { margin:0; padding-left:18px; color:var(--muted); max-height:260px; overflow:auto; }
+  ol.log li.now { color:var(--ink); font-weight:600; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 8px; }
+  .legend { color:var(--muted); font-size:12px; margin-top:10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>TALOS scheduler preview</h1>
+  <p class="note">A replay of synthetic runs with fake workers. It shows task states, worker choices and
+  waiting reasons, never task text or drafts. Nothing here is live.</p>
+</header>
+<nav id="tabs"></nav>
+<div class="bar">
+  <button id="prev" aria-label="Previous step">◀</button>
+  <input id="step" type="range" min="0" value="0" aria-label="Step">
+  <button id="next" aria-label="Next step">▶</button>
+  <span id="count"></span>
+</div>
+<main>
+  <section class="card">
+    <div class="event" id="event"></div>
+    <div class="graph" id="graph"></div>
+    <div class="legend">Solid line: depends on. Dashed blue line: its draft is sent as input.</div>
+  </section>
+  <aside>
+    <div class="card"><h2>Workers</h2><div id="workers"></div></div>
+    <div class="card" style="margin-top:16px"><h2>Timeline</h2><ol class="log" id="log"></ol></div>
+  </aside>
+</main>
+<script type="application/json" id="runs">__RUNS__</script>
+<script>
+(() => {
+  const runs = JSON.parse(document.getElementById("runs").textContent);
+  let run = 0, step = 0;
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+
+  function depth(tasks) {
+    const by = Object.fromEntries(tasks.map(t => [t.key, t])), memo = {};
+    const d = (k) => memo[k] ?? (memo[k] = by[k].deps.length ? 1 + Math.max(...by[k].deps.map(d)) : 0);
+    tasks.forEach(t => d(t.key));
+    return memo;
+  }
+
+  function tabs() {
+    const nav = $("tabs"); nav.replaceChildren();
+    runs.forEach((r, i) => {
+      const b = el("button", i === run ? "on" : "", r.title);
+      b.onclick = () => { run = i; step = 0; render(); };
+      nav.append(b);
+    });
+  }
+
+  function graph(frame) {
+    const box = $("graph"); box.replaceChildren();
+    const levels = depth(frame.tasks), cols = el("div", "cols"), nodes = {};
+    const max = Math.max(...Object.values(levels));
+    for (let i = 0; i <= max; i++) cols.append(el("div", "col"));
+    frame.tasks.forEach(t => {
+      const n = el("div", "task " + t.state + (t.status === "Pending: ready" ? " ready" : ""));
+      n.append(el("div", "k", t.key), el("div", "s", t.status));
+      const where = t.route ? (t.route[1] === "chosen" ? "routed to " + t.route[0] : "last route: " + t.route[1].replace(/_/g, " ") + (t.route[0] ? " (" + t.route[0] + ")" : "")) : "not routed yet";
+      n.append(el("div", "m", t.role + " · " + t.id + " · " + where));
+      cols.children[levels[t.key]].append(n); nodes[t.key] = n;
+    });
+    box.append(cols);
+    requestAnimationFrame(() => {
+      const svg = document.createElementNS("http" + "://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "links");
+      const base = box.getBoundingClientRect();
+      frame.tasks.forEach(t => t.deps.forEach(dep => {
+        const a = nodes[dep].getBoundingClientRect(), b = nodes[t.key].getBoundingClientRect();
+        const x1 = a.right - base.left, y1 = a.top + a.height / 2 - base.top;
+        const x2 = b.left - base.left, y2 = b.top + b.height / 2 - base.top;
+        const p = document.createElementNS(svg.namespaceURI, "path");
+        p.setAttribute("d", `M${x1},${y1} C${x1 + 20},${y1} ${x2 - 20},${y2} ${x2},${y2}`);
+        if (t.inputs.includes(dep)) p.setAttribute("class", "input");
+        svg.append(p);
+      }));
+      box.prepend(svg);
+    });
+  }
+
+  function workers(frame) {
+    const box = $("workers"); box.replaceChildren();
+    frame.workers.forEach(w => {
+      const row = el("div", "worker"); row.append(el("div", "k", w.destination));
+      const slots = el("div", "slots");
+      for (let i = 0; i < w.limit; i++) slots.append(el("span", "slot" + (i < w.in_use ? " used" : "")));
+      row.append(slots, el("div", "m", w.in_use + " of " + w.limit + " slots in use"));
+      if (w.held) row.append(el("span", "tag held", "held: cleanup unconfirmed"));
+      if (w.pause) row.append(el("span", "tag pause", w.pause.state + ": " + w.pause.reason.replace(/_/g, " ") + (w.pause.until ? " until " + w.pause.until : " until the owner clears it")));
+      box.append(row);
+    });
+  }
+
+  function render() {
+    tabs();
+    const frames = runs[run].frames, frame = frames[step];
+    $("step").max = frames.length - 1; $("step").value = step;
+    $("count").textContent = "step " + (step + 1) + " of " + frames.length + " · " + frame.time;
+    $("event").textContent = frame.event;
+    graph(frame); workers(frame);
+    const log = $("log"); log.replaceChildren();
+    frames.slice(0, step + 1).forEach((f, i) => log.append(el("li", i === step ? "now" : "", f.time + " " + f.event)));
+    log.scrollTop = log.scrollHeight;
+  }
+
+  $("step").oninput = (e) => { step = +e.target.value; render(); };
+  $("prev").onclick = () => { step = Math.max(0, step - 1); render(); };
+  $("next").onclick = () => { step = Math.min(runs[run].frames.length - 1, step + 1); render(); };
+  document.addEventListener("keydown", (e) => { if (e.key === "ArrowRight") $("next").click(); if (e.key === "ArrowLeft") $("prev").click(); });
+  render();
+})();
+</script>
+</body>
+</html>
