@@ -490,6 +490,18 @@ Known gaps carried forward: Ubuntu untested; the deferred minors above; vault in
 deferred; no command starts the scheduler. Live providers and personal data stay behind the
 isolation gate. Next: the offline dashboard preview (separate follow-up).
 
+## Follow-up: offline dashboard preview
+**Status: built on branch `dashboard-preview` (local, not pushed); awaiting owner review.**
+Proposal: `docs/design/dashboard-preview.md` (approach A, approved 2026-12-08).
+`tests/tools/dashboard_preview.py` and `preview_template.html` replay five synthetic scenarios
+into one self-contained HTML file: task graph with dependency and input links, the worker
+chosen and the routing reason, waiting reasons, worker slots, holds and pauses, and a
+timeline of wake-ups, launches and attempt ends. `tests/unit/test_dashboard_preview.py`
+checks that each scenario shows what it promises, that the page holds no synthetic task text
+or drafts, and that it references nothing external. 1061 tests pass on macOS; ruff, format and
+mypy clean. Not part of the application: nothing under `src/talos` imports it. It reads one
+private capacity counter for the worker slots, which is acceptable in a test tool.
+
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and
 personal data stay disabled until OS isolation, filesystem and egress restrictions,
