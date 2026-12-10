@@ -468,3 +468,64 @@ def test_failed_cancel_settling_stops_the_scheduler(
             await runner
 
     asyncio.run(scenario())
+
+
+# Owner review follow-up: cancelling the scheduler itself, and two outcomes at one destination.
+
+
+@pytest.mark.parametrize("entry", ["run", "run_until_idle"])
+def test_cancelling_the_scheduler_stops_its_workers(layout: Layout, entry: str) -> None:
+    started = asyncio.Event()
+
+    async def hang(request: ProviderRequest, emit: EventSink) -> object:
+        started.set()
+        await asyncio.Event().wait()
+        return None
+
+    world = build_scheduler(layout, cloud=hang)
+    ids = store_plan(world.memory, planned("a"))
+
+    async def scenario() -> None:
+        runner = asyncio.create_task(getattr(world.scheduler, entry)())
+        await started.wait()
+        await asyncio.sleep(0)  # the loop is waiting for a wake-up
+        runner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await runner
+        # Checked before asyncio.run's own shutdown would cancel any leftover worker.
+        assert world.cloud.cancelled
+        assert world.scheduler.in_flight() == frozenset()
+        assert world.executions()[0][2] == "interrupted"
+        assert world.state(ids["a"]) == "interrupted"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("auth_first", [True, False])
+def test_a_later_result_never_shortens_an_owner_pause(layout: Layout, auth_first: bool) -> None:
+    gates = {"auth": asyncio.Event(), "down": asyncio.Event()}
+    arrived = {"count": 0}
+
+    async def two(request: ProviderRequest, emit: EventSink) -> object:
+        name = "auth" if request.instruction.content.endswith(b"auth") else "down"
+        arrived["count"] += 1
+        await gates[name].wait()
+        status = ProviderStatus.AUTH_ERROR if name == "auth" else ProviderStatus.UNAVAILABLE
+        raise ProviderFailure(status)
+
+    world = build_scheduler(layout, cloud=two, capacity=CapacityLimiter(per_destination=2))
+    store_plan(world.memory, planned("auth"), planned("down"))
+
+    async def scenario() -> None:
+        runner = asyncio.create_task(world.scheduler.run_until_idle())
+        while arrived["count"] < 2:
+            await asyncio.sleep(0.01)
+        first, second = ("auth", "down") if auth_first else ("down", "auth")
+        gates[first].set()
+        await asyncio.sleep(0.05)
+        gates[second].set()
+        await runner
+
+    asyncio.run(scenario())
+    state = world.store.destination_states()[CLOUD.destination_id]
+    assert (state.state, state.until, state.reason) == ("paused", None, "auth_error")

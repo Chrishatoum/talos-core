@@ -119,6 +119,9 @@ def test_destination_clear(
     reopened = open_memory(layout.state)
     try:
         assert reopened.database.query("SELECT count(*) FROM destination_states") == [(0,)]
+        assert reopened.database.query(
+            "SELECT cleared_by, paused_reason FROM destination_clearances"
+        ) == [("owner", "auth_error")]
     finally:
         reopened.close()
 

@@ -62,13 +62,25 @@ def _check_label(label: ContentLabel, registry: PolicyRegistry, scope: frozenset
         raise PlanError("a label uses a domain outside the goal's scope")
 
 
+def _check_text(data: bytes) -> None:
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise PlanError("task and goal text must be UTF-8") from None
+
+
 def validate_plan(plan: Plan, registry: PolicyRegistry) -> tuple[str, ...]:
     """Raise ``PlanError`` on the first problem; return task keys in dependency order."""
     if not plan.scope <= registry.domains:
         raise PlanError("the goal's scope uses an unregistered domain")
     _check_label(plan.goal.label, registry, plan.scope)
+    _check_text(plan.goal_text)
     tasks = {}
     for task in plan.tasks:
+        if not task.requirements:
+            raise PlanError("a task has an empty instruction")
+        _check_text(task.requirements)
+        _check_text(task.criteria)
         if task.key in tasks:
             raise PlanError("two tasks share a key")
         tasks[task.key] = task

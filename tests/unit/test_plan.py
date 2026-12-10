@@ -69,6 +69,12 @@ INVALID: dict[str, Any] = {
     "out_of_scope_domain": lambda: plan(task("a", label=label(domains=("career",)))),
     "unknown_category": lambda: plan(task("a", label=label(categories=("weather",)))),
     "unknown_scope_domain": lambda: plan(task("a"), scope=("university", "astrology")),
+    "empty_instruction": lambda: plan(task("a", requirements=b"")),
+    "requirements_not_utf8": lambda: plan(task("a", requirements=b"\xff\xfe")),
+    "criteria_not_utf8": lambda: plan(task("a", criteria=b"\xc3")),
+    "goal_text_not_utf8": lambda: Plan(
+        goal=goal(), goal_text=b"\xff", scope=frozenset({"university"}), tasks=(task("a"),)
+    ),
     "secret_goal": lambda: Plan(
         goal=goal(label=label(Classification.SECRET)),
         goal_text=b"g",

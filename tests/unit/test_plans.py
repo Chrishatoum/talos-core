@@ -109,3 +109,15 @@ def test_same_goal_twice_is_refused(world: MemoryWorld) -> None:
     with pytest.raises(ConflictError):
         store.store(diamond(goal_id), REGISTRY)
     assert count(world, "tasks") == 4
+
+
+@pytest.mark.parametrize("field", ["requirements", "criteria"])
+def test_malformed_text_stores_nothing(world: MemoryWorld, field: str) -> None:
+    plan = diamond()
+    bad = plan.tasks[1].model_copy(update={field: b"" if field == "requirements" else b"\xff"})
+    broken = plan.model_copy(update={"tasks": (plan.tasks[0], bad, *plan.tasks[2:])})
+    with pytest.raises(PlanError):
+        PlanStore(world.database, world.records).store(broken, REGISTRY)
+    for table in ("goals", "tasks", "content"):
+        assert count(world, table) == 0, table
+    assert world.content.digests() == ()

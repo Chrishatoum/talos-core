@@ -58,7 +58,8 @@ grant. Output holds ids, roles, states, reasons and destinations only.
 - `python -m talos task cancel <task id>` and `goal cancel <goal id>`: cancel unfinished work
   and everything that depends on it. Finished drafts and attempt history are kept.
 - `python -m talos destination clear <destination id>`: removes a pause left by an
-  authentication error or a rate limit that gave no delay.
+  authentication error or a rate limit that gave no delay, and records who cleared it, when,
+  and what the pause was.
 
 ## Releasing a held run
 TALOS holds a destination when it cannot prove that a run's processes are gone: it then

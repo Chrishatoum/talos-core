@@ -29,6 +29,7 @@ from tests.memory_world import (
     make_task,
 )
 
+LATEST = len(list(MIGRATIONS.glob("[0-9][0-9][0-9][0-9]_*.sql")))
 TABLES = (
     "content",
     "goals",
@@ -93,7 +94,7 @@ def test_upgrade_keeps_phase_3_state(tmp_path: Path) -> None:
     before = populated_phase_3(state, tmp_path)
     database = Database.open(state)
     try:
-        assert database.version == 2
+        assert database.version == LATEST
         assert database.query("PRAGMA foreign_keys") == [(1,)]
         assert database.problems() == ()
         for table in TABLES:
@@ -111,7 +112,8 @@ def test_upgrade_keeps_phase_3_state(tmp_path: Path) -> None:
 def broken_third(tmp_path: Path, sql: str) -> Path:
     directory = tmp_path / "with-third"
     shutil.copytree(MIGRATIONS, directory)
-    (directory / "0003_broken.sql").write_text("-- talos: foreign-keys-off\n" + sql)
+    number = len(list(directory.glob("[0-9][0-9][0-9][0-9]_*.sql"))) + 1
+    (directory / f"{number:04d}_broken.sql").write_text("-- talos: foreign-keys-off\n" + sql)
     return directory
 
 
@@ -124,7 +126,7 @@ def test_failed_fk_off_migration_changes_nothing_and_restores_enforcement(tmp_pa
         Database.open(state, migrations=broken)
     database = Database.open(state)
     try:
-        assert database.version == 2
+        assert database.version == LATEST
         assert database.query("SELECT count(*) FROM dependencies") == [(1,)]
         assert database.query("PRAGMA foreign_keys") == [(1,)]
     finally:
@@ -140,7 +142,7 @@ def test_foreign_key_finding_refuses_commit(tmp_path: Path) -> None:
         Database.open(state, migrations=dangling)
     database = Database.open(state)
     try:
-        assert database.version == 2
+        assert database.version == LATEST
         assert database.query("SELECT count(*) FROM goals") == [(1,)]
         assert database.query("PRAGMA foreign_keys") == [(1,)]
     finally:

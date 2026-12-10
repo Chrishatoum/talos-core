@@ -244,7 +244,28 @@ class SchedulingStore:
     def _set_destination(
         self, destination_id: str, state: str, until: str | None, reason: str
     ) -> None:
+        """Record a pause without weakening one already there.
+
+        A pause that needs the owner is never replaced, by a cooldown or by a second pause.
+        Overlapping cooldowns keep the later end. Results from attempts that ran side by side
+        can therefore arrive in any order.
+        """
         with self._db.transaction():
+            existing = self._db.query(
+                "SELECT state, until FROM destination_states WHERE destination_id = ?",
+                (destination_id,),
+            )
+            if existing:
+                held_state, held_until = existing[0]
+                if held_state == "paused":
+                    return
+                if (
+                    state == "cooling"
+                    and until is not None
+                    and held_until is not None
+                    and parse_time(held_until) >= parse_time(until)
+                ):
+                    return
             self._db.execute(
                 "INSERT INTO destination_states (destination_id, state, until, reason, changed_at)"
                 " VALUES (?, ?, ?, ?, ?) ON CONFLICT (destination_id) DO UPDATE SET"
@@ -253,8 +274,34 @@ class SchedulingStore:
                 (destination_id, state, until, reason, timestamp(self._clock)),
             )
 
-    def clear_destination(self, destination_id: str) -> None:
+    def clear_destination(self, destination_id: str, cleared_by: str = "owner") -> None:
+        """Remove the active pause and keep a record of who cleared it, when, and what it was."""
         with self._db.transaction():
+            rows = self._db.query(
+                "SELECT state, reason, changed_at FROM destination_states WHERE destination_id = ?",
+                (destination_id,),
+            )
+            if not rows:
+                return
+            state, reason, paused_at = rows[0]
+            last = self._db.query(
+                "SELECT max(sequence) FROM destination_clearances WHERE destination_id = ?",
+                (destination_id,),
+            )[0][0]
+            self._db.execute(
+                "INSERT INTO destination_clearances (destination_id, sequence, cleared_at,"
+                " cleared_by, paused_state, paused_reason, paused_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    destination_id,
+                    0 if last is None else int(str(last)) + 1,
+                    timestamp(self._clock),
+                    cleared_by,
+                    state,
+                    reason,
+                    paused_at,
+                ),
+            )
             self._db.execute(
                 "DELETE FROM destination_states WHERE destination_id = ?", (destination_id,)
             )

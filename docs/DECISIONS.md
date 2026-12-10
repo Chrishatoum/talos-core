@@ -130,4 +130,7 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | I-038 | Only `awaiting_approval`, `policy_blocked` and `input_too_large` persist across cycles; the other reasons are recomputed every cycle. | Capacity, pauses and dependencies change on their own. |
 | I-039 | The capacity limiter gains a release callback and `has_room`; the scheduler counts launched attempts that have not yet reserved a slot. | One cycle must not launch more than capacity allows, and a freed slot is a wake-up. |
 | I-040 | `run_until_idle` does not wait for timers (tests advance the clock and wake the scheduler); `run` arms a real timer at the earliest cooldown end. | Deterministic tests without sleeping. |
-| I-041 | Clearing a destination removes its pause row; no clearing history is kept. | The plan named no history table; a later phase can add one. |
+| I-041 | Revised after owner review: clearing a destination removes the active pause and records who cleared it, when, and what the pause was (state, reason, start) in `destination_clearances` (migration 0003). | The plan asked for a clearance record. |
+| I-042 | A pause that needs the owner is never replaced by a later cooldown or pause, and overlapping cooldowns keep the later end. | Attempts running side by side at one destination can report in any order. |
+| I-043 | Cancelling the coroutine that runs the scheduler cancels and awaits every in-flight attempt before the cancellation propagates. | A scheduler must never exit with workers still running. |
+| I-044 | Plan validation refuses an empty instruction and goal, requirement or criteria text that is not UTF-8, before anything is stored. | Malformed trusted text would otherwise stop the scheduler at dispatch. |

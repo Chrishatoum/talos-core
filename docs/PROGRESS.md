@@ -440,12 +440,27 @@ failed first:
   now a fault.
 
 **Deferred minors:** a second fault during cancel-all is dropped; `stop()` before `run()`
-starts is lost; plans accept empty or non-UTF-8 text, which faults at dispatch; `destination
-clear` removes any pause, with no `cleared` event; route rows are written for
+starts is lost; `destination clear` removes any pause, not only an owner pause (each
+clearance is now recorded); route rows are written for
 `input_too_large` and `content_damaged`; each cycle re-hashes every pending task's content.
 
+### Owner review (2026-12-10, `908794c`): pass with conditions
+The owner accepted I-034 to I-040 and asked for I-041 to keep a clearance record. Three
+findings, each fixed with a test that failed first:
+1. **Medium:** cancelling the coroutine running `run()` or `run_until_idle()` could leave
+   workers running. The whole loop now cancels and awaits in-flight attempts on any exit
+   (I-043). `test_cancelling_the_scheduler_stops_its_workers` checks inside the event loop,
+   before asyncio's own shutdown, that the worker stopped and the attempt is interrupted.
+2. **Medium:** a later result could shorten a cooldown or replace an owner pause. Owner
+   pauses are now kept and overlapping cooldowns keep the later end (I-042), tested in both
+   orders at the store and with two attempts at one destination.
+3. **Medium:** malformed plan text passed validation. Empty instructions and non-UTF-8 text
+   are refused before anything is stored (I-044); a refused plan leaves no rows or files.
+I-041 revised: migration 0003 adds `destination_clearances`.
+
 ### Rulings and choices awaiting review
-I-034 to I-041 in DECISIONS.md. `goal show` reconciles on open like the other state commands.
+I-041 (revised) to I-044 in DECISIONS.md. `goal show` reconciles on open like the other state
+commands.
 
 ### Limitations
 See THREAT_MODEL.md, Phase 4 entries.

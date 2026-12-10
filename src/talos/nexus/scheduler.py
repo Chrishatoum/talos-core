@@ -109,6 +109,14 @@ class Scheduler:
         await self._cancel_all()
 
     async def _loop(self, *, until_idle: bool) -> None:
+        try:
+            await self._run_loop(until_idle=until_idle)
+        except BaseException:
+            # Cancelled, faulted or stopped by an error: never leave a worker running.
+            await self._cancel_all()
+            raise
+
+    async def _run_loop(self, *, until_idle: bool) -> None:
         self._signal = asyncio.Event()
         self._causes.add(Wake.STARTED)
         self._stopping = False
@@ -316,6 +324,6 @@ class Scheduler:
         outcome = self._store.abandon(task_id)
         self._stop_workers(outcome.cancelled + outcome.cancelling)
 
-    def clear_destination(self, destination_id: str) -> None:
-        self._store.clear_destination(destination_id)
+    def clear_destination(self, destination_id: str, cleared_by: str = "owner") -> None:
+        self._store.clear_destination(destination_id, cleared_by)
         self.wake(Wake.OWNER)
