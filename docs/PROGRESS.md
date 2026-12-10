@@ -491,14 +491,18 @@ deferred; no command starts the scheduler. Live providers and personal data stay
 isolation gate. Next: the offline dashboard preview (separate follow-up).
 
 ## Follow-up: offline dashboard preview
-**Status: built on branch `dashboard-preview` (local, not pushed); awaiting owner review.**
+**Status: reviewed by the owner in Chrome on 2026-12-10 and merged into the local `main`. Not
+pushed.** Owner fix before merge: a pending task the scheduler has not evaluated yet reads
+`Pending: not evaluated yet`, or the reason stored state already shows (for example
+`Pending: dependencies`), never `Pending: ready`; the same applies to `goal show`.
 Proposal: `docs/design/dashboard-preview.md` (approach A, approved 2026-12-08).
 `tests/tools/dashboard_preview.py` and `preview_template.html` replay five synthetic scenarios
 into one self-contained HTML file: task graph with dependency and input links, the worker
 chosen and the routing reason, waiting reasons, worker slots, holds and pauses, and a
 timeline of wake-ups, launches and attempt ends. `tests/unit/test_dashboard_preview.py`
-checks that each scenario shows what it promises, that the page holds no synthetic task text
-or drafts, and that it references nothing external. 1061 tests pass on macOS; ruff, format and
+checks that each scenario shows what it promises, that the opening frame says why nothing
+has started, that the page holds no synthetic task text
+or drafts, and that it references nothing external. 1063 tests pass on macOS; ruff, format and
 mypy clean. Not part of the application: nothing under `src/talos` imports it. It reads one
 private capacity counter for the worker slots, which is acceptable in a test tool.
 
