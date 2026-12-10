@@ -51,3 +51,13 @@ def test_written_page_is_offline_and_holds_no_task_text(tmp_path: Path) -> None:
     data = re.search(r'<script type="application/json" id="runs">(.*?)</script>', page, re.S)
     assert data is not None
     assert len(json.loads(data.group(1).replace("<\\/", "</"))) == len(SCENARIOS)
+
+
+def test_opening_frame_says_why_nothing_has_started() -> None:
+    parallel = build_preview()[0]
+    opening = {t["key"]: t["status"] for t in parallel["frames"][0]["tasks"]}
+    assert opening == {
+        "left": "Pending: not evaluated yet",
+        "right": "Pending: not evaluated yet",
+        "join": "Pending: dependencies",
+    }
