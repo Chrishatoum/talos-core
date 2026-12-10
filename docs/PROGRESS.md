@@ -458,6 +458,22 @@ findings, each fixed with a test that failed first:
    are refused before anything is stored (I-044); a refused plan leaves no rows or files.
 I-041 revised: migration 0003 adds `destination_clearances`.
 
+### Test results after the owner review fixes (2026-12-10, macOS, fresh clone of `9794200`, empty uv cache)
+| Command | Result |
+|---|---|
+| `uv sync --locked` | exit 0 |
+| `uv run --locked pytest` (Python 3.12) | 1058 passed |
+| `uv run --locked ruff check .` / `ruff format --check .` | clean / 149 files formatted |
+| `uv run --locked mypy` | no issues in 125 source files |
+| `git diff --check 6d9490c..HEAD` | clean |
+| `pytest` on Python 3.14 | 1058 passed |
+| Restart tests, 20 runs | 16 passed each time |
+| Scheduler, cancellation and pause tests, 20 runs | 42 passed each time |
+
+The commit after this clone changes this file only. Removing each of the five new fixes
+(loop cleanup, owner pause kept, later cooldown kept, plan text checks, clearance record)
+made its tests fail.
+
 ### Rulings and choices awaiting review
 I-041 (revised) to I-044 in DECISIONS.md. `goal show` reconciles on open like the other state
 commands.
