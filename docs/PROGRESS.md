@@ -382,7 +382,8 @@ interrupted tasks kept until Phase 4). Live providers and personal data stay beh
 isolation gate; the ambiguous slow start still blocks automatic retries.
 
 ## Phase 4: Planning, scheduler and router
-**Status: implemented on branch `phase-4` (local, not pushed); awaiting owner review.**
+**Status: signed off by the owner on 2026-12-10 at `9794200` and merged into the local
+`main`. Not pushed.**
 Design and plan: `docs/design/phase-4-scheduler.md` (D-030 to D-038),
 `docs/design/phase-4-plan.md`. Trusted plans and fake workers only; no command starts the
 scheduler. Development is on macOS; Ubuntu is unverified. The dashboard preview
@@ -482,7 +483,12 @@ commands.
 See THREAT_MODEL.md, Phase 4 entries.
 
 ### Approval
-Awaiting owner review.
+Owner sign-off: **given 2026-12-10** at `9794200` (branch head `a0e513d` adds only test
+results), including implementation choices I-034 to I-044 (I-041 as revised). The owner reran
+1058 tests on macOS with Python 3.12.13, plus lint, format, strict mypy and the diff check.
+Known gaps carried forward: Ubuntu untested; the deferred minors above; vault inputs
+deferred; no command starts the scheduler. Live providers and personal data stay behind the
+isolation gate. Next: the offline dashboard preview (separate follow-up).
 
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and

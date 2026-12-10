@@ -119,7 +119,7 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | D-037 | Cancellation and cleanup are shown separately (Cancelling, Cancelled, Cancelled · destination held while the destination is held, also after restart); whichever of completion and interruption commits first wins; propagation keeps completed drafts and attempt history. A self-contained HTML replay of a synthetic run is approved as a separate follow-up. | Settling a task must not claim the worker has exited. |
 | D-038 | Plan review: database and content errors are reported, never skipped (damaged content is the waiting reason `content_damaged`; any other state error stops the scheduler and is raised). The status reads "Cancelled · destination held" because cleanup is tracked per destination, not per attempt. | Owner review of the Phase 4 plan, 2026-12-09. |
 
-## Implementation choices made during Phase 4 (awaiting owner review)
+## Implementation choices made during Phase 4 (accepted with sign-off, 2026-12-10)
 
 | ID | Choice | Rationale |
 |---|---|---|
