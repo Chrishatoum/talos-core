@@ -134,3 +134,9 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 | I-042 | A pause that needs the owner is never replaced by a later cooldown or pause, and overlapping cooldowns keep the later end. | Attempts running side by side at one destination can report in any order. |
 | I-043 | Cancelling the coroutine that runs the scheduler cancels and awaits every in-flight attempt before the cancellation propagates. | A scheduler must never exit with workers still running. |
 | I-044 | Plan validation refuses an empty instruction and goal, requirement or criteria text that is not UTF-8, before anything is stored. | Malformed trusted text would otherwise stop the scheduler at dispatch. |
+
+## Owner-approved, 2026-12-10 (Phase 5 direction)
+
+| ID | Decision | Rationale |
+|---|---|---|
+| D-039 | The owner controls whether a draft gets a second reviewer. Review levels per goal or task: `none`, `checks`, `independent` (default for now, owner may change it), `independent_and_owner`. Only the owner's plan or configuration sets the level; model output can never lower it. A draft that was not independently reviewed is marked as such and never shown as verified. Consequential work still requires the owner's own review. | Not every task needs a second AI reviewer; the owner decides. |

@@ -506,6 +506,10 @@ or drafts, and that it references nothing external. 1063 tests pass on macOS; ru
 mypy clean. Not part of the application: nothing under `src/talos` imports it. It reads one
 private capacity counter for the worker slots, which is acceptable in a test tool.
 
+## Phase 5: Independent review
+**Status: direction set by the owner on 2026-12-10 (D-039, owner-controlled review levels).
+Design to be drafted for review. No code.**
+
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and
 personal data stay disabled until OS isolation, filesystem and egress restrictions,

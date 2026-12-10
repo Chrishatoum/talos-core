@@ -28,6 +28,7 @@ Begin with synthetic DAGs; then optionally enable bounded goal decomposition for
 Acceptance: parallel independent branches, dependency ordering, cycle rejection, cancellation propagation, unavailable-provider pause and fair scheduling tested with fakes.
 
 ## Phase 5 — Independent review
+The review level is the owner's choice per goal or task (D-039): none, checks only, independent review (default), or independent review then owner approval.
 Implement criteria-based verification, deterministic checks, provenance and distinct-provider constraints. For ordinary code tasks, use independently designed tests in a controlled environment; limit review to two revision rounds. Escalate inconclusive outcomes. Reviewers require independent destination authorization and receive only minimum needed context.
 Acceptance: same-provider review rejected; failing tests block completion; changed artifact invalidates verdict; no reviewer available results in waiting state.
 

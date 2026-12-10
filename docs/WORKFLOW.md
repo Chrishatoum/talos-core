@@ -24,11 +24,19 @@ flowchart TD
 ```
 
 ## Verification requirements
+- **The owner controls the review level (D-039).** Each goal or task has one of: `none` (the
+  draft is returned as is and marked not reviewed), `checks` (deterministic checks only),
+  `independent` (checks plus a different-vendor semantic review, the default) or
+  `independent_and_owner` (as `independent`, then the owner approves the exact version). The
+  level comes only from the owner's plan or configuration; model output can never lower it.
+  The result states the level actually applied and never reads as verified unless an
+  independent review passed. Consequential work keeps the human review required below
+  whatever the level.
 - Process exit status is not correctness.
 - Structural validation: Pydantic, required fields, size limits, correct types.
 - Functional tests: deterministic checks where possible; for ordinary software development, independent tests from the specification, run only in a controlled environment. Test failures cannot be overruled by favorable AI verdicts.
-- Semantic review: original requirements, exact artifact, source evidence, criterion-by-criterion findings and uncertainties. Different vendor from every builder whose output is under review.
-- If no independent qualified reviewer is available, mark awaiting review; never silently self-verify.
+- Semantic review, when the level asks for it: original requirements, exact artifact, source evidence, criterion-by-criterion findings and uncertainties. Different vendor from every builder whose output is under review.
+- If the level asks for an independent review and no qualified reviewer is available, mark awaiting review; never silently self-verify.
 - Review result is structured: PASS, FAIL or INCONCLUSIVE, criterion results, evidence, severity, required corrections.
 - A revision invalidates verification and approval for older content.
 - The system distinguishes VERIFIED from COMPLETED and HUMAN_REVIEW_REQUIRED from EXTERNAL_ACTION_AUTHORIZED.
