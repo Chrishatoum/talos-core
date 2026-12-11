@@ -417,7 +417,7 @@ Each draft or review commits on its own, so a fault in one leaves the rest for t
 - **`owner_revision(task_id)`:**
   - For a `draft_ready` work task at `review_failed` or `review_inconclusive`, `start_revision(latest verification, "owner")`.
   - Otherwise it raises `ConflictError`.
-- **Retry routing.** `Scheduler.retry` and the CLI `task retry` call `owner_revision` for those writers and the Phase 4 `retry` for everything else. Retrying a failed or interrupted review task never touches the writer's round.
+- **Retry routing.** `Scheduler.retry` and the CLI `task retry` call `owner_revision` for those writers and the Phase 4 `retry` for everything else. Retrying a failed or interrupted review task never touches the writer's round. A review task in `draft_ready` whose latest reply was recorded `malformed` or `contributor` can also be retried: it returns to `pending` with its budget raised by one, and the writer returns to `under_review` at the next step.
 
 - [ ] **Step 1: Write the failing tests:**
   - `test_each_writer_status`: parametrized.
