@@ -139,4 +139,25 @@ says why. Add new entries at the end and mark superseded ones instead of rewriti
 
 | ID | Decision | Rationale |
 |---|---|---|
-| D-039 | The owner controls whether a draft gets a second reviewer. Review levels per goal or task: `none`, `checks`, `independent` (default for now, owner may change it), `independent_and_owner`. Only the owner's plan or configuration sets the level; model output can never lower it. A draft that was not independently reviewed is marked as such and never shown as verified. Consequential work still requires the owner's own review. | Not every task needs a second AI reviewer; the owner decides. |
+| D-039 | The owner controls whether a draft gets a second reviewer. Review levels per goal or task: `none`, `checks`, `independent`, `independent_and_owner`. Only the owner's plan or configuration sets the level; model output can never lower it. A draft that was not independently reviewed is marked as such and never shown as verified. Consequential work still requires the owner's own review. | Not every task needs a second AI reviewer; the owner decides. |
+| D-040 | A failed review sends the draft back to its writer automatically, at most 2 rounds, each a new attempt with its own disclosure check; then, or on an inconclusive verdict, the task waits for the owner. | A revision follows a finished attempt with a recorded verdict, unlike the unclear outcomes D-030 covers. |
+| D-041 | Review runs as its own task in the plan, through the existing scheduler, router, grants and history. | Reuses waiting, cancellation, restart and the preview. |
+| D-042 | Automatic checks are structure checks only; running code tests waits for the isolation gate. | Running code needs isolation. |
+| D-043 | The default review level is `none`: no review unless the owner switches it on for a goal or task. | Owner choice, 2026-12-10. |
+
+## Owner-approved, 2026-12-10 (planned routing upgrade)
+
+| ID | Decision | Rationale |
+|---|---|---|
+| D-044 | Model choice is planned in three steps, built with the first real adapters after the isolation gate. 1: owner-written capability profiles per destination (strengths, capability tier, cost or allowance weight) and an owner-set effort level per goal or task (Quick, Standard, Deep); the router keeps its privacy floors first, then picks the best match deterministically. Public benchmarks may inform the profiles but never route on their own. 2: avoid destinations that are rate-limited, cooling down or near a limit the provider actually reported; unknown usage stays unknown. 3: later, adjust preferences from TALOS's own review outcomes per model and task kind (Phase 9 adaptive routing). No AI call classifies a task before the privacy check. | Public benchmarks do not measure the owner's tasks, automatic complexity estimation would disclose task text before routing, and subscription usage is often unknown. |
+
+## Owner-approved, 2026-12-11 (Phase 5 design review)
+
+The owner approved the review levels and the two-round revision limit, conditional on these rules.
+
+| ID | Decision | Rationale |
+|---|---|---|
+| D-045 | Reviewer independence follows the draft's lineage: every vendor that contributed to the draft is excluded, including through upstream drafts it used at any depth and earlier versions of the same task. Each attempt records its vendor and its exact sources when it begins; unknown lineage fails closed. | A vendor must not review work it contributed through a dependency. |
+| D-046 | A pass must cover every acceptance criterion: criteria get stable ids `c1..cN` when the plan is stored, the reviewer returns exactly one result per id, and a missing, duplicate or unknown id makes the reply malformed. A verdict is bound to the exact draft version (attempt id) and digest; a late reply for an older version is stale, even with identical bytes. | A partial or misdirected verdict must never verify a draft. |
+| D-047 | Dependents wait for acceptance. Under `independent_and_owner` a passing review shows "Verified · awaiting your approval" and dependents keep waiting until Phase 6 supplies the approval. | Owner approval is part of acceptance at that level. |
+| D-048 | Only a recorded failure (a failed structure check or a valid failing verdict) starts an automatic revision. A reviewer timeout, interruption, provider failure or malformed reply ends `review_incomplete` and waits for the owner without spending a round. Restarts keep the two-round cap, and one verdict starts at most one revision, enforced by unique constraints. | An unclear review outcome is not evidence that the draft is wrong. |

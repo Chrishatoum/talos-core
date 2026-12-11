@@ -27,8 +27,11 @@ may have executed and read its input (PROGRESS.md, Phase 2).
 Begin with synthetic DAGs; then optionally enable bounded goal decomposition for supported productivity tasks. Validate plans before dispatch. Schedule dependency-ready work, reserve capacity, route by eligibility and capability, and record decisions. No autonomous external actions or unrestricted agent tools. Enforce classification and approved destination before planning and dispatch; no local-only cloud fallback.
 Acceptance: parallel independent branches, dependency ordering, cycle rejection, cancellation propagation, unavailable-provider pause and fair scheduling tested with fakes.
 
+## Planned routing upgrade (with the first real adapters, after the isolation gate)
+Owner-written capability profiles and effort levels (Quick, Standard, Deep) choose the best eligible model deterministically, after the privacy floors; reported usage and cooldowns steer away from saturated providers; later, TALOS's own review outcomes adjust preferences (D-044). No pre-routing AI classification of task text.
+
 ## Phase 5 — Independent review
-The review level is the owner's choice per goal or task (D-039): none, checks only, independent review (default), or independent review then owner approval.
+The review level is the owner's choice per goal or task (D-039): none (default), checks only, independent review, or independent review then owner approval.
 Implement criteria-based verification, deterministic checks, provenance and distinct-provider constraints. For ordinary code tasks, use independently designed tests in a controlled environment; limit review to two revision rounds. Escalate inconclusive outcomes. Reviewers require independent destination authorization and receive only minimum needed context.
 Acceptance: same-provider review rejected; failing tests block completion; changed artifact invalidates verdict; no reviewer available results in waiting state.
 

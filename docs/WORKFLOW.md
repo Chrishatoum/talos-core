@@ -26,9 +26,10 @@ flowchart TD
 ## Verification requirements
 - **The owner controls the review level (D-039).** Each goal or task has one of: `none` (the
   draft is returned as is and marked not reviewed), `checks` (deterministic checks only),
-  `independent` (checks plus a different-vendor semantic review, the default) or
+  `independent` (checks plus a different-vendor semantic review) or
   `independent_and_owner` (as `independent`, then the owner approves the exact version). The
   level comes only from the owner's plan or configuration; model output can never lower it.
+  The default is `none` (D-043): review is switched on per goal or task.
   The result states the level actually applied and never reads as verified unless an
   independent review passed. Consequential work keeps the human review required below
   whatever the level.
