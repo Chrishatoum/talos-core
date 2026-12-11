@@ -208,7 +208,8 @@ for that task. Only the current draft can be accepted.
 | `tasks` | `kind` (`work` or `review`), `reviews_execution` (the draft version a review task checks), `review_level` (NULL means inherit), `consequential`, `checks_digest` (content), `criteria_count`, `revision_round` 0..2 (CHECK), `acceptance` (`drafting`, `checking`, `under_review`, `accepted`, `awaiting_owner`, `review_failed`, `review_inconclusive`, `review_incomplete`, `not_applicable`) |
 | `executions` | `vendor` (recorded when the attempt begins; NULL for older rows means unknown) |
 | `attempt_sources` | attempt id, position, kind (`input`, `previous_draft`, `corrections`), source attempt id or verification id |
-| `verifications` | id, writer task, draft version (attempt id), draft digest, level, check result (`passed`/`failed`/`skipped`), review task and its execution (NULL for `none` and `checks`), reviewer vendor, verdict (`pass`/`fail`/`inconclusive`/`malformed`/`incomplete`/NULL), criteria passed, failed and unclear counts, corrections digest (content, NULL), round, decided time, invalidated time. UNIQUE on draft version. |
+| `verifications` | id, writer task, draft version (attempt id), draft digest, level, check result (`passed`/`failed`/`skipped`), review task and its execution (NULL for `none` and `checks`), reviewer vendor, verdict (`pass`/`fail`/`inconclusive`, NULL until a valid reply), criteria passed, failed and unclear counts, corrections digest (content, NULL), round, decided time, invalidated time. UNIQUE on draft version. |
+| `review_replies` | each processed reviewer attempt (UNIQUE), its verification, outcome (`valid`, `malformed`, `stale`, `contributor`), decided time; a reply is handled once |
 | `revisions` | failing verification id (UNIQUE), writer task, round, started time, started by (`automatic` or `owner`) |
 
 Rows hold ids, closed values, digests, counts and times only, as before.
