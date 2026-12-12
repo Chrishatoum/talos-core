@@ -13,8 +13,14 @@ from talos.council.verdict import REVIEW_INSTRUCTION, Outcome, Verdict
 from talos.errors import ConflictError, StateError
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
-from talos.memory.records import TaskState, label_columns, new_identifier, timestamp
-from talos.models import ContentLabel, StrictModel
+from talos.memory.records import (
+    TaskState,
+    label_columns,
+    label_from,
+    new_identifier,
+    timestamp,
+)
+from talos.models import ContentLabel, StrictModel, derive_label
 from talos.sentinel.authorizer import Clock
 
 LEVEL = (
@@ -53,6 +59,11 @@ class EndedReview(StrictModel):
     vendor: str | None
     has_reply: bool
     """Whether that attempt produced a reply."""
+    level: ReviewLevel
+    round: int
+    budget: int
+    criteria_count: int
+    """The writer's level, revision round, attempt budget and number of criteria."""
 
 
 class VerificationStore:
@@ -60,6 +71,10 @@ class VerificationStore:
         self._db = database
         self._content = content
         self._clock = clock
+
+    @property
+    def content(self) -> ContentStore:
+        return self._content
 
     # -- lineage --------------------------------------------------------------------------
 
@@ -198,20 +213,39 @@ class VerificationStore:
             self._set_acceptance(draft.task_id, "under_review")
         return review_task
 
+    def review_label(self, draft: Draft) -> ContentLabel:
+        """The label of everything a review of this version carries: the writer's task text,
+        the draft and the input drafts the writer was sent."""
+        rows = self._db.query(
+            "SELECT classification, domains, categories FROM tasks WHERE task_id = ?",
+            (draft.task_id,),
+        )
+        rows += self._db.query(
+            "SELECT a.classification, a.domains, a.categories FROM artifacts a"
+            " WHERE a.execution_id = ? OR a.execution_id IN ("
+            "  SELECT source_execution FROM attempt_sources"
+            "  WHERE execution_id = ? AND kind = 'input')",
+            (draft.execution_id, draft.execution_id),
+        )
+        if len(rows) < 2:
+            raise StateError("the draft under review does not exist")
+        return derive_label([label_from(*row) for row in rows])
+
     # -- reviews --------------------------------------------------------------------------
 
     def reviews_to_settle(self) -> tuple[EndedReview, ...]:
         """Ended review tasks of writers still under review, whose latest attempt (if any)
         has not been handled yet."""
         rows = self._db.query(
-            "SELECT r.task_id, v.verification_id, v.task_id, v.execution_id, r.state,"
-            " e.execution_id, e.vendor, a.execution_id IS NOT NULL"
+            "SELECT r.task_id, v.verification_id, v.task_id, v.execution_id, r.state,"  # noqa: S608
+            " e.execution_id, e.vendor, a.execution_id IS NOT NULL, " + LEVEL + ","
+            " t.revision_round, t.attempt_budget, coalesce(t.criteria_count, 0)"
             " FROM verifications v JOIN tasks r ON r.task_id = v.review_task"
-            " JOIN tasks w ON w.task_id = v.task_id"
+            " JOIN tasks t ON t.task_id = v.task_id JOIN goals g ON g.goal_id = t.goal_id"
             " LEFT JOIN executions e ON e.task_id = r.task_id AND e.attempt = ("
             "  SELECT max(attempt) FROM executions WHERE task_id = r.task_id)"
             " LEFT JOIN artifacts a ON a.execution_id = e.execution_id"
-            " WHERE v.verdict IS NULL AND w.acceptance = 'under_review'"
+            " WHERE v.verdict IS NULL AND t.acceptance = 'under_review'"
             " AND r.state IN ('draft_ready', 'failed', 'interrupted', 'cancelled', 'abandoned')"
             " AND (e.execution_id IS NULL OR NOT EXISTS ("
             "  SELECT 1 FROM review_replies p WHERE p.review_execution = e.execution_id))"
@@ -228,6 +262,10 @@ class VerificationStore:
                     execution_id=None if execution is None else str(execution),
                     vendor=None if vendor is None else str(vendor),
                     has_reply=bool(has_reply),
+                    level=ReviewLevel(str(level)),
+                    round=int(str(round_)),
+                    budget=int(str(budget)),
+                    criteria_count=int(str(count)),
                 )
                 for (
                     review,
@@ -238,6 +276,10 @@ class VerificationStore:
                     execution,
                     vendor,
                     has_reply,
+                    level,
+                    round_,
+                    budget,
+                    count,
                 ) in rows
             )
         except ValueError:
@@ -254,13 +296,15 @@ class VerificationStore:
         )
         return bool(rows and rows[0][0])
 
-    def reply(self, review: EndedReview) -> bytes:
+    def reply_if_intact(self, review: EndedReview) -> bytes | None:
+        """The reviewer's reply, or ``None`` if its content is damaged (treated as malformed)."""
         rows = self._db.query(
             "SELECT digest FROM artifacts WHERE execution_id = ?", (review.execution_id,)
         )
         if not rows:
             raise StateError("the review has no reply")
-        return self._content.read(str(rows[0][0]))
+        digest = str(rows[0][0])
+        return self._content.read(digest) if self._content.intact(digest) else None
 
     def settle_review(
         self,
