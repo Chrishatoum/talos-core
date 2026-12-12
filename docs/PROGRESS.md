@@ -556,6 +556,25 @@ instead of one task; the heading check matches by prefix, including inside code 
 status wording for an owner revision at round 0 and for a checks-only failure; a
 damaged-draft writer can be abandoned but not re-checked.
 
+### Test results (2026-12-12, macOS, fresh clone of `a9ff4e7`, empty uv cache)
+| Command | Result |
+|---|---|
+| `uv sync --locked` | exit 0 |
+| `uv run --locked pytest` (Python 3.12.13) | 1280 passed |
+| `uv run --locked ruff check .` / `ruff format --check .` | clean / 175 files formatted |
+| `uv run --locked mypy` | no issues in 149 source files |
+| `git diff --check c6a6cbf..HEAD` | clean |
+| `pytest` on Python 3.14.10 | 1280 passed |
+| Restart (Phase 3, scheduler, review) and review cancellation tests, 20 runs | 46 passed each time |
+
+The commit after this clone changes this file only. Deliberate breakages, each caught by a
+test: lineage recursion removed (6 tests failed), the duplicate-key hook (1), the
+`revision_round` CHECK (1), the `revisions.round` CHECK (1), the revision primary key (1),
+the dependent gate (2), the verdict and its revision split into two transactions (the
+restart test saw a stranded failure), a missing reply starting a revision, an owner retry
+spending a round, reviewer corrections written to a log, and corrections obeyed as an
+instruction. The four final-review fixes each had tests that failed before the fix.
+
 ### Rulings and choices awaiting review
 I-045 to I-060 in DECISIONS.md.
 
