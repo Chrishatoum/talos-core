@@ -21,7 +21,7 @@ from talos.memory.scheduling import NAMES_DESTINATION, SchedulingStore, TaskFact
 from talos.memory.verification import VerificationStore
 from talos.nexus.readiness import effective_label, readiness
 from talos.nexus.requests import build_request
-from talos.nexus.review import ReviewStep
+from talos.nexus.review import ReviewStep, retry_task
 from talos.nexus.router import RoutingTable, route
 from talos.sentinel.authorizer import Clock, DisclosureDeniedError
 from talos.sentinel.policy import ReasonCode
@@ -336,7 +336,7 @@ class Scheduler:
         self.wake(Wake.CANCEL)
 
     def retry(self, task_id: str) -> None:
-        self._store.retry(task_id)
+        retry_task(self._store, self._verification, task_id)
         self.wake(Wake.OWNER)
 
     def abandon(self, task_id: str) -> None:

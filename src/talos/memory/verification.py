@@ -456,6 +456,40 @@ class VerificationStore:
         with self._db.transaction():
             self._start_revision(verification_id, started_by)
 
+    def owner_revision(self, task_id: str) -> None:
+        """The owner sends a draft that failed review, or got an inconclusive verdict, back to
+        its writer once more. Recorded as the owner's decision, never as automatic."""
+        with self._db.transaction():
+            rows = self._db.query(
+                "SELECT v.verification_id FROM tasks t JOIN verifications v"
+                " ON v.task_id = t.task_id AND v.invalidated_at IS NULL"
+                " WHERE t.task_id = ? AND t.kind = 'work' AND t.state = 'draft_ready'"
+                " AND t.acceptance IN ('review_failed', 'review_inconclusive')"
+                " ORDER BY v.created_at DESC LIMIT 1",
+                (task_id,),
+            )
+            if not rows:
+                raise ConflictError("only a draft that failed review can be revised")
+            budget = self._db.query(
+                "SELECT attempt_budget FROM tasks WHERE task_id = ?", (task_id,)
+            )[0][0]
+            if int(str(budget)) >= 10:
+                raise ConflictError("the task has used its largest attempt budget")
+            self._start_revision(str(rows[0][0]), "owner")
+
+    def can_rerun_review(self, task_id: str) -> bool:
+        """A finished review whose latest reply was malformed, or came from a contributor, may
+        run again; a valid or stale reply may not."""
+        rows = self._db.query(
+            "SELECT p.outcome FROM tasks r"
+            " JOIN executions e ON e.task_id = r.task_id"
+            " JOIN review_replies p ON p.review_execution = e.execution_id"
+            " WHERE r.task_id = ? AND r.kind = 'review' AND r.state = 'draft_ready'"
+            " ORDER BY e.attempt DESC LIMIT 1",
+            (task_id,),
+        )
+        return bool(rows) and rows[0][0] in ("malformed", "contributor")
+
     def revision_sources(self, task_id: str) -> tuple[str, str | None, str] | None:
         """The previous draft, the corrections digest (``None`` after failed checks) and the
         verification of the task's latest revision, or ``None`` if it was never revised."""

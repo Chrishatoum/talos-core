@@ -16,6 +16,8 @@ from talos.memory.database import Database
 from talos.memory.recovery import Memory, damaged_content, open_memory
 from talos.memory.retention import purge
 from talos.memory.scheduling import SchedulingStore
+from talos.memory.verification import VerificationStore
+from talos.nexus.review import retry_task
 from talos.nexus.status import task_status
 from talos.sentinel.authorizer import utc_now
 
@@ -148,7 +150,8 @@ def _decide(installation: Installation, group: str, action: str, target: str) ->
         elif group == "goal" and action == "show":
             _show_goal(root, memory, store, target)
         elif action == "retry":
-            store.retry(target)
+            verification = VerificationStore(memory.database, memory.content, utc_now)
+            retry_task(store, verification, target)
             print(f"retried {target}")
         else:
             if action == "abandon":

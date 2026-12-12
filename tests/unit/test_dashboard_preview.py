@@ -25,7 +25,7 @@ def statuses(runs: list[dict[str, Any]], title: str) -> set[str]:
 def test_the_scenarios_show_what_they_promise() -> None:
     runs = build_preview()
     assert "Pending: awaiting_approval (fake-cloud)" in statuses(runs, "A grant arrives")
-    assert "Draft ready" in statuses(runs, "A grant arrives")
+    assert "Draft ready · not reviewed" in statuses(runs, "A grant arrives")
     assert "Pending: capacity (fake-cloud)" in statuses(runs, "Waiting for capacity")
     assert "Pending: destination_paused (fake-cloud)" in statuses(runs, "An unavailable worker")
     cancelling = statuses(runs, "Cancellation")
@@ -43,6 +43,7 @@ def test_written_page_is_offline_and_holds_no_task_text(tmp_path: Path) -> None:
     for forbidden in (
         "synthetic requirements",
         "synthetic criteria",
+        "synthetic criterion",
         "synthetic draft",
         "synthetic goal",
     ):

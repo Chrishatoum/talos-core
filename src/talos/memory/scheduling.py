@@ -436,9 +436,19 @@ class SchedulingStore:
             ):
                 self._event(task_id, "cancel_after_completion")
 
-    def retry(self, task_id: str) -> None:
+    def retry(self, task_id: str, *, finished_review: bool = False) -> None:
+        """Return a failed or interrupted task to ``pending`` with one more attempt.
+        ``finished_review`` also allows a review task whose reply could not be used."""
+        allowed = (
+            ("failed", "interrupted", "draft_ready")
+            if finished_review
+            else (
+                "failed",
+                "interrupted",
+            )
+        )
         with self._db.transaction():
-            if self._state_of(task_id) not in ("failed", "interrupted"):
+            if self._state_of(task_id) not in allowed:
                 raise ConflictError("only a failed or interrupted task can be retried")
             budget = self._db.query(
                 "SELECT attempt_budget FROM tasks WHERE task_id = ?", (task_id,)

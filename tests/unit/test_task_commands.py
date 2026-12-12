@@ -169,3 +169,40 @@ def test_output_has_no_content(
     command(layout, "task", "cancel", ids["a"])
     captured = capsys.readouterr()
     assert MARKER not in captured.out + captured.err
+
+
+def test_retry_command_starts_an_owner_revision_after_review_failed(
+    layout: Layout, memory: Memory, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from talos.council.checks import StructureChecks
+    from talos.council.levels import ReviewLevel
+    from talos.memory.verification import VerificationStore
+    from talos.nexus.review import ReviewStep
+
+    world = world_of(layout, memory)
+    ids = store_plan(
+        world,
+        planned(
+            "a",
+            level=ReviewLevel.CHECKS,
+            checks=StructureChecks(headings=("# " + MARKER,)),
+        ),
+    )
+    for _ in range(3):  # two automatic rounds, then review failed
+        finish_with_draft(world, ids["a"], MARKER.encode())
+        ReviewStep(
+            VerificationStore(memory.database, memory.content, world.clock),
+            SchedulingStore(memory.database, memory.content, world.clock),
+        ).advance()
+    memory.close()
+    assert command(layout, "task", "retry", ids["a"]) == 0
+    out = capsys.readouterr().out
+    assert out == f"retried {ids['a']}\n"
+    assert MARKER not in out
+    reopened = open_memory(layout.state)
+    try:
+        assert reopened.database.query(
+            "SELECT started_by FROM revisions ORDER BY started_at, round"
+        ) == [("automatic",), ("automatic",), ("owner",)]
+    finally:
+        reopened.close()
