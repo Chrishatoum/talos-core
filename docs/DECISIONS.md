@@ -170,3 +170,20 @@ The owner approved the Phase 5 plan and kept the corrections reviewer as a contr
 |---|---|---|
 | D-049 | Recording a review reply or a check result and applying its resulting state change (acceptance, owner wait, revision) happen in one transaction. | A crash must never strand a recorded failure without its revision. |
 | D-050 | Review attempts record references to the exact drafts they receive: the reviewed draft and every input draft sent. | The disclosure history is complete even for attempts that produce no writer draft. |
+
+## Implementation choices made during Phase 5 (awaiting review)
+
+| ID | Choice | Rationale |
+|---|---|---|
+| I-045 | `review_replies` records every ended review attempt once, including `no_reply` for an attempt that was interrupted or failed; `verifications` gains `created_at` for ordering. | The review step must be idempotent: an attempt already handled is never handled again. |
+| I-046 | Retention purge keeps content still named by `tasks.checks_digest` and `verifications.corrections_digest`. | Otherwise the purge breaks a foreign key. |
+| I-047 | An attempt's vendor is optional when it begins; a missing vendor is unknown lineage, which excludes every reviewer. The dispatcher always records it. | Older schemas and Phase 2 to 4 tests begin attempts without one; D-045 fails closed. |
+| I-048 | The plan store writes the review columns (level, consequential, checks, criteria count) with an update in the same transaction that creates the task, and `Records.save_content` is public. | Keeps the Phase 3 task-creation path and its idempotence unchanged. |
+| I-049 | One store call, `settle_review`, records a review's outcome and applies its result to the writer (D-049). A stale reply is recorded and changes no writer. | One transaction per ended review. |
+| I-050 | A dependency at level `none` never counts as unverified, even before the review step records its verification. | D-043 accepts it at once; Phase 4 readiness stays unchanged. |
+| I-051 | A damaged draft or damaged check specification ends `review_incomplete` without a verification; a damaged reviewer reply counts as malformed. | Damage is not evidence about the draft (D-048). |
+| I-052 | The scheduler takes a `VerificationStore` and runs the review step at the start of every cycle, after expiring cooldowns; review tasks are routed with every contributing vendor excluded. | The step can run again after a crash, which keeps D-048 and D-049 under restarts. |
+| I-053 | The fixed review instruction carries the review task's label, derived from everything the review sends; the writer's requirements and criteria keep the writer's label. | Every item is checked against the destination at its own level. |
+| I-054 | A pending revision reads "Revising (round n of 2): <pending reason>"; a level-`none` draft reads "Draft ready · not reviewed" (Phase 4 read "Draft ready"). | The owner sees why a revision waits, and an unreviewed draft is never unmarked. |
+| I-055 | The owner's `task retry` gives a draft that failed review, or got an inconclusive verdict, one owner revision (refused when the attempt ceiling of 10 is reached); it reruns a review whose reply was unusable; anything else is the Phase 4 retry. None of them spends an automatic round. | One command for every owner wait, routed by stored state. |
+| I-056 | The preview's "unavailable reviewer" case is a restricted draft written locally, which no other local vendor may review. | Deterministic, and it shows the fail-closed wait. |

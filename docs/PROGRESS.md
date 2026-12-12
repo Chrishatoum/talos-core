@@ -507,12 +507,39 @@ mypy clean. Not part of the application: nothing under `src/talos` imports it. I
 private capacity counter for the worker slots, which is acceptable in a test tool.
 
 ## Phase 5: Independent review
-**Status: design and plan approved by the owner on 2026-12-12 (D-039 to D-043, D-045 to D-050).
-Implementation in progress on `phase-5`, fake workers only.** `docs/design/phase-5-review.md`,
+**Status: all 11 plan tasks implemented on `phase-5`, fake workers only; awaiting the final
+review and owner sign-off. Not merged, not pushed.** Design and plan approved 2026-12-12
+(D-039 to D-043, D-045 to D-050): `docs/design/phase-5-review.md`,
 `docs/design/phase-5-plan.md`.
 
 A reviewer whose corrections fed a revision counts as a contributor (owner decision, no automatic
 exception): with two vendors, a second-round draft waits for a third vendor or the owner.
+
+### Changes
+- Migration 0004: review columns on tasks (kind, level, consequential, checks, criteria count,
+  revision round 0 to 2, acceptance, `dependency_unverified`), `goals.review_default`,
+  `executions.vendor`, `attempt_sources`, `verifications`, `review_replies`, `revisions`
+  (one per verdict, at most two automatic rounds, enforced by the database).
+- `council/`: review levels, criterion ids `c1..cN`, structure checks, the strict verdict
+  parser and the decision table. It imports nothing outside models and errors.
+- Lineage (D-045): every attempt records its vendor and sources; contributors are computed
+  recursively through inputs and earlier versions, plus the corrections reviewer.
+  Unknown lineage excludes every reviewer.
+- `memory/verification.py`: drafts to verify, review tasks, replies, verdicts and revisions;
+  every recorded result and its state change commit together (D-049).
+- `nexus/review.py`: the review step at the start of each scheduler cycle. Review tasks are
+  routed away from every contributor; dependents wait as `dependency_unverified` until the
+  draft is accepted; review attempts record the reviewed draft and every input sent (D-050).
+- Statuses: "Draft ready · not reviewed", "Checks passed · not reviewed", "Under review",
+  "Awaiting reviewer", "Revising (round n of 2)", "Verified", "Verified · awaiting your
+  approval", and "Review failed / inconclusive / incomplete: your decision". `task retry`
+  gives an owner revision or reruns an unusable review without spending a round.
+- Dashboard preview: a sixth scenario, "Independent review" (pass, fail with one revision,
+  no eligible reviewer), statuses only.
+- Plans: tasks that are checked or reviewed take at most 28 inputs.
+
+### Rulings and choices awaiting review
+I-045 to I-056 in DECISIONS.md.
 
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and

@@ -18,6 +18,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
 from typing import Any
 
+from talos.council.levels import ReviewLevel
 from talos.forge.capacity import CapacityLimiter
 from talos.forge.contract import (
     EventSink,
@@ -26,15 +27,15 @@ from talos.forge.contract import (
     ProviderRequest,
     ProviderStatus,
 )
-from talos.models import Classification
+from talos.models import Classification, Purpose
 from talos.nexus.router import RoutingTable
 from talos.nexus.scheduler import Wake
 from talos.nexus.status import task_status
-from tests.builders import CLOUD, LOCAL, standing
+from tests.builders import CLOUD, CLOUD_2, LOCAL, standing
 from tests.dispatch_world import close_memory
 from tests.layout import make_layout
 from tests.memory_world import label
-from tests.scheduler_world import ALL_ROLES, SchedulerWorld, build_scheduler
+from tests.scheduler_world import ALL_ROLES, REVIEW_TABLE, SchedulerWorld, build_scheduler
 from tests.scheduling_world import planned, store_plan
 
 DESTINATIONS = (CLOUD.destination_id, LOCAL.destination_id)
@@ -44,8 +45,15 @@ Frame = dict[str, Any]
 class Recorder:
     """Takes a snapshot of the scheduler's recorded state after every step."""
 
-    def __init__(self, world: SchedulerWorld, plan: dict[str, str], plan_shape: list[Any]) -> None:
+    def __init__(
+        self,
+        world: SchedulerWorld,
+        plan: dict[str, str],
+        plan_shape: list[Any],
+        destinations: tuple[str, ...] = DESTINATIONS,
+    ) -> None:
         self.world = world
+        self.destinations = destinations
         self.keys = {task_id: key for key, task_id in plan.items()}
         self.shape = plan_shape
         self.frames: list[Frame] = []
@@ -104,7 +112,7 @@ class Recorder:
             )
         pauses = store.destination_states()
         workers = []
-        for destination in DESTINATIONS:
+        for destination in self.destinations:
             pause = pauses.get(destination)
             workers.append(
                 {
@@ -274,12 +282,71 @@ async def cancellation(base: Path) -> list[Frame]:
     return recorder.frames
 
 
+def verdict(result: str) -> str:
+    return json.dumps(
+        {
+            "verdict": result,
+            "criteria": [{"id": "c1", "result": result}],
+            "corrections": "" if result == "pass" else "synthetic correction",
+        }
+    )
+
+
+async def independent_review(base: Path) -> list[Frame]:
+    holder: dict[str, Recorder] = {}
+    failed: set[str] = set()
+
+    async def worker(request: ProviderRequest, emit: EventSink) -> object:
+        recorder = holder["recorder"]
+        if request.purpose is not Purpose.REVIEW:
+            recorder.snap(f"Worker writing: {key_of(request)}")
+            await asyncio.sleep(0.01)
+            return ProviderReply("synthetic draft")
+        writer = next(
+            key
+            for key in ("passes", "revised")
+            if any(item.content.endswith(key.encode()) for item in request.context)
+        )
+        recorder.snap(f"Reviewer checking: {writer}")
+        await asyncio.sleep(0.01)
+        if writer == "revised" and writer not in failed:
+            failed.add(writer)
+            return ProviderReply(verdict("fail"))
+        return ProviderReply(verdict("pass"))
+
+    world = build_scheduler(
+        make_layout(base), cloud=worker, cloud_2=worker, local=worker, table=REVIEW_TABLE
+    )
+    independent = ReviewLevel.INDEPENDENT
+    plan = store_plan(
+        world.memory,
+        planned("passes", level=independent),
+        planned("revised", level=independent),
+        planned("unreviewed", level=independent, task_label=label(Classification.RESTRICTED)),
+    )
+    recorder = Recorder(
+        world,
+        plan,
+        shape(("passes", [], []), ("revised", [], []), ("unreviewed", [], [])),
+        (CLOUD.destination_id, CLOUD_2.destination_id, LOCAL.destination_id),
+    )
+    holder["recorder"] = recorder
+    recorder.snap(
+        "Plan stored: three reviewed drafts; the restricted one may only be reviewed"
+        " locally, by a vendor other than its writer's"
+    )
+    await world.scheduler.run_until_idle()
+    recorder.snap("Settled: one verified, one verified after a revision, one awaiting a reviewer")
+    return recorder.frames
+
+
 SCENARIOS: list[tuple[str, Scenario]] = [
     ("Parallel branches", parallel_branches),
     ("A grant arrives", grant_arrives),
     ("Waiting for capacity", capacity),
     ("An unavailable worker", unavailable_worker),
     ("Cancellation", cancellation),
+    ("Independent review", independent_review),
 ]
 
 

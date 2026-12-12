@@ -36,6 +36,22 @@ def test_the_scenarios_show_what_they_promise() -> None:
     )
 
 
+def test_review_scenario_frames_show_statuses_without_content() -> None:
+    runs = build_preview()
+    review = statuses(runs, "Independent review")
+    assert {"Under review", "Revising (round 1 of 2)", "Verified", "Awaiting reviewer"} <= review
+    run = next(r for r in runs if r["title"] == "Independent review")
+    final = {t["key"]: t["status"] for t in run["frames"][-1]["tasks"]}
+    assert final == {
+        "passes": "Verified",
+        "revised": "Verified",
+        "unreviewed": "Awaiting reviewer",
+    }
+    text = json.dumps(run)
+    for forbidden in ("synthetic criterion", "synthetic correction", "synthetic draft"):
+        assert forbidden not in text
+
+
 def test_written_page_is_offline_and_holds_no_task_text(tmp_path: Path) -> None:
     path = write_preview(tmp_path / "preview.html")
     page = path.read_text(encoding="utf-8")
@@ -46,6 +62,7 @@ def test_written_page_is_offline_and_holds_no_task_text(tmp_path: Path) -> None:
         "synthetic criterion",
         "synthetic draft",
         "synthetic goal",
+        "synthetic correction",
     ):
         assert forbidden not in page
     assert not re.search(r"<script[^>]+src=|<link[^>]+href=|https?://|@import", page)
