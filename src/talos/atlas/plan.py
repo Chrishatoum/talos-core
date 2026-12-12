@@ -98,9 +98,9 @@ def validate_plan(plan: Plan, registry: PolicyRegistry) -> tuple[str, ...]:
                 raise PlanError("a task has an empty criterion")
             _check_text(criterion)
         level = effective_level(task.review_level, plan.review_default, task.consequential)
-        if level in (ReviewLevel.INDEPENDENT, ReviewLevel.INDEPENDENT_AND_OWNER):
-            if not task.criteria:
-                raise PlanError("a reviewed task needs at least one criterion")
+        reviewed = level in (ReviewLevel.INDEPENDENT, ReviewLevel.INDEPENDENT_AND_OWNER)
+        if reviewed and not task.criteria:
+            raise PlanError("a reviewed task needs at least one criterion")
         if level is not ReviewLevel.NONE and len(task.inputs) > MAX_CHECKED_INPUTS:
             raise PlanError("a checked or reviewed task takes more than 28 inputs")
         if task.key in tasks:
