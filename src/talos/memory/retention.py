@@ -46,6 +46,9 @@ def _digests_by_goal(database: Database) -> dict[str, set[str]]:
         "SELECT goal_id, text_digest FROM goals",
         "SELECT goal_id, requirements_digest FROM tasks",
         "SELECT goal_id, criteria_digest FROM tasks",
+        "SELECT goal_id, checks_digest FROM tasks WHERE checks_digest IS NOT NULL",
+        "SELECT t.goal_id, v.corrections_digest FROM verifications v"
+        " JOIN tasks t ON t.task_id = v.task_id WHERE v.corrections_digest IS NOT NULL",
         "SELECT t.goal_id, a.digest FROM artifacts a"
         " JOIN executions e ON e.execution_id = a.execution_id"
         " JOIN tasks t ON t.task_id = e.task_id",
@@ -101,5 +104,8 @@ def purge(
             " AND digest NOT IN (SELECT requirements_digest FROM tasks)"
             " AND digest NOT IN (SELECT criteria_digest FROM tasks)"
             " AND digest NOT IN (SELECT digest FROM artifacts)"
+            " AND digest NOT IN (SELECT checks_digest FROM tasks WHERE checks_digest IS NOT NULL)"
+            " AND digest NOT IN (SELECT corrections_digest FROM verifications"
+            " WHERE corrections_digest IS NOT NULL)"
         )
     return PurgeReport(content_removed=deleted, goals_removed=len(old_history))

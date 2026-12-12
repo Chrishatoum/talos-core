@@ -233,3 +233,28 @@ def test_recreating_purged_text_stores_it_again(world: MemoryWorld) -> None:
     ended_goal(world)  # same synthetic text again
     assert all(world.content.intact(d) for d in world.content.digests())
     assert len(world.content.digests()) == 3
+
+
+def test_purge_keeps_and_removes_review_content(world: MemoryWorld) -> None:
+    """Check specs and corrections follow their goal like any other content."""
+    _, task_id = ended_goal(world, finish=True)
+    execution = str(world.database.query("SELECT execution_id FROM executions")[0][0])
+    with world.database.transaction():
+        checks = world.records._save_content(b"synthetic check spec")
+        corrections = world.records._save_content(b"synthetic corrections")
+        world.database.execute(
+            "UPDATE tasks SET checks_digest = ? WHERE task_id = ?", (checks, task_id)
+        )
+        world.database.execute(
+            "INSERT INTO verifications (verification_id, task_id, execution_id, digest, level,"
+            " round, checks, review_task, verdict, reviewer_execution, reviewer_vendor,"
+            " criteria_passed, criteria_failed, criteria_unclear, corrections_digest,"
+            " decided_at, created_at) VALUES (?, ?, ?, ?, 'independent', 0, 'passed', ?,"
+            " 'fail', ?, 'c', 0, 1, 0, ?, ?, ?)",
+            ("e" * 32, task_id, execution, "a" * 64, task_id, execution, corrections,
+             START.isoformat(), START.isoformat()),
+        )  # fmt: skip
+    purge_at(world, CONTENT_AGE - timedelta(seconds=1))
+    assert {checks, corrections} <= set(world.content.digests())
+    purge_at(world, CONTENT_AGE)
+    assert not {checks, corrections} & set(world.content.digests())

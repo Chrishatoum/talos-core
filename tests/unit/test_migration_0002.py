@@ -103,6 +103,8 @@ def test_upgrade_keeps_phase_3_state(tmp_path: Path) -> None:
                 rows = [r[:12] for r in rows]  # the Phase 3 columns, in order
             if table == "goals":
                 rows = [r[:9] for r in rows]
+            if table == "executions":
+                rows = [r[:10] for r in rows]  # Phase 5 adds the vendor
             assert rows == before[table], table
         assert database.query("SELECT DISTINCT scope FROM goals") == [("",)]
     finally:

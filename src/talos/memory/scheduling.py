@@ -23,6 +23,7 @@ _UNFINISHED = ("pending", "running", "failed", "interrupted")
 class WaitReason(StrEnum):
     DEPENDENCIES = "dependencies"
     DEPENDENCY_UNRESOLVED = "dependency_unresolved"
+    DEPENDENCY_UNVERIFIED = "dependency_unverified"
     CONTENT_DAMAGED = "content_damaged"
     AWAITING_APPROVAL = "awaiting_approval"
     POLICY_BLOCKED = "policy_blocked"
