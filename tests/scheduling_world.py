@@ -6,7 +6,7 @@ from talos.atlas.plan import Plan, PlannedGoal, PlannedTask, Role
 from talos.council.checks import StructureChecks
 from talos.council.levels import ReviewLevel
 from talos.forge.contract import ProviderStatus
-from talos.forge.journal import AttemptOutcome
+from talos.forge.journal import AttemptOutcome, AttemptSource
 from talos.memory.plans import PlanStore
 from talos.models import Classification, ContentItem, ContentLabel
 from talos.sentinel.policy import Decision, ReasonCode
@@ -78,10 +78,14 @@ def finish_with_draft(
     draft: bytes = b"synthetic draft",
     draft_label: ContentLabel | None = None,
     status: ProviderStatus = ProviderStatus.SUCCESS,
+    vendor: str | None = "a",
+    sources: tuple[AttemptSource, ...] = (),
 ) -> str:
     """Run one attempt of ``task_id`` through the journal, as the dispatcher would."""
     decision = Decision(allowed=True, reason=ReasonCode.ALLOWED, destination_id="fake-local")
-    started = world.journal.begin(task_id, "fake-local", lambda: decision)
+    started = world.journal.begin(
+        task_id, "fake-local", lambda: decision, vendor=vendor, sources=sources
+    )
     assert started.execution_id is not None
     output = None
     if status is ProviderStatus.SUCCESS:

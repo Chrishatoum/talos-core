@@ -5,10 +5,54 @@ Rows hold ids, closed values, digests, counts and times only. Corrections and cr
 content files.
 """
 
-from talos.errors import StateError
+from typing import Literal
+
+from talos.council.decisions import Next
+from talos.council.levels import ReviewLevel
+from talos.council.verdict import REVIEW_INSTRUCTION, Outcome, Verdict
+from talos.errors import ConflictError, StateError
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
+from talos.memory.records import TaskState, label_columns, new_identifier, timestamp
+from talos.models import ContentLabel, StrictModel
 from talos.sentinel.authorizer import Clock
+
+LEVEL = (
+    "CASE WHEN t.consequential = 1 THEN 'independent_and_owner'"
+    " ELSE coalesce(t.review_level, g.review_default, 'none') END"
+)
+"""A task's effective review level in SQL, for tasks ``t`` joined to goals ``g`` (D-043)."""
+
+ReplyOutcome = Literal["valid", "malformed", "stale", "contributor"]
+
+
+class Draft(StrictModel):
+    """A writer's latest draft that has no verification yet."""
+
+    task_id: str
+    execution_id: str
+    digest: str
+    level: ReviewLevel
+    round: int
+    budget: int
+    checks_digest: str | None
+    criteria_count: int
+    criteria_digest: str
+
+
+class EndedReview(StrictModel):
+    """A review task that ended while its writer was under review."""
+
+    review_task: str
+    verification_id: str
+    writer_task: str
+    writer_execution: str
+    state: TaskState
+    execution_id: str | None
+    """The review task's latest attempt, if it made one."""
+    vendor: str | None
+    has_reply: bool
+    """Whether that attempt produced a reply."""
 
 
 class VerificationStore:
@@ -55,3 +99,328 @@ class VerificationStore:
                 elif kind != "reviewed_draft":
                     raise StateError("a stored attempt source is invalid")
         return frozenset(found)
+
+    # -- drafts and checks ----------------------------------------------------------------
+
+    def drafts_to_verify(self) -> tuple[Draft, ...]:
+        """Work tasks whose latest draft has no verification yet and whose acceptance has not
+        been decided another way (a damaged draft waits for the owner)."""
+        rows = self._db.query(
+            "SELECT t.task_id, e.execution_id, a.digest, " + LEVEL + ", t.revision_round,"  # noqa: S608
+            " t.attempt_budget, t.checks_digest, coalesce(t.criteria_count, 0),"
+            " t.criteria_digest"
+            " FROM tasks t JOIN goals g ON g.goal_id = t.goal_id"
+            " JOIN executions e ON e.task_id = t.task_id AND e.attempt = ("
+            "  SELECT max(attempt) FROM executions WHERE task_id = t.task_id"
+            "  AND status = 'success')"
+            " JOIN artifacts a ON a.execution_id = e.execution_id"
+            " WHERE t.kind = 'work' AND t.state = 'draft_ready'"
+            " AND t.acceptance IN ('drafting', 'checking')"
+            " AND NOT EXISTS (SELECT 1 FROM verifications v WHERE v.execution_id = e.execution_id)"
+            " ORDER BY t.created_at, t.task_id"
+        )
+        try:
+            return tuple(
+                Draft(
+                    task_id=str(task),
+                    execution_id=str(execution),
+                    digest=str(digest),
+                    level=ReviewLevel(str(level)),
+                    round=int(str(round_)),
+                    budget=int(str(budget)),
+                    checks_digest=None if checks is None else str(checks),
+                    criteria_count=int(str(count)),
+                    criteria_digest=str(criteria),
+                )
+                for task, execution, digest, level, round_, budget, checks, count, criteria in rows
+            )
+        except ValueError:
+            raise StateError("a stored task is invalid") from None
+
+    def accept(self, draft: Draft, checks: Literal["passed", "skipped"]) -> None:
+        """Accept a draft that needs no review: level ``none`` or passing ``checks``."""
+        with self._db.transaction():
+            self._insert_verification(draft, checks, None)
+            self._set_acceptance(draft.task_id, "accepted")
+
+    def fail_checks(self, draft: Draft, then: Literal["revise", "review_failed"]) -> None:
+        """Record failed checks and apply their result in one transaction (D-049)."""
+        with self._db.transaction():
+            verification_id = self._insert_verification(draft, "failed", None)
+            if then == "revise":
+                self._start_revision(verification_id, "automatic")
+            else:
+                self._set_acceptance(draft.task_id, "review_failed")
+
+    def damaged(self, task_id: str) -> None:
+        """A draft that cannot be read is not evidence of anything: the owner decides."""
+        with self._db.transaction():
+            self._set_acceptance(task_id, "review_incomplete")
+
+    def open_review(
+        self, draft: Draft, checks: Literal["passed", "skipped"], label: ContentLabel
+    ) -> str:
+        """Record the checks and create the one review task for this exact version."""
+        review_task = new_identifier()
+        columns = label_columns(label)
+        with self._db.transaction():
+            goal = self._db.query("SELECT goal_id FROM tasks WHERE task_id = ?", (draft.task_id,))
+            if not goal:
+                raise StateError("the task does not exist")
+            instruction = self._content.write(REVIEW_INSTRUCTION)
+            self._db.execute(
+                "INSERT INTO content (digest, size) VALUES (?, ?)"
+                " ON CONFLICT (digest) DO UPDATE SET removed_at = NULL",
+                (instruction, len(REVIEW_INSTRUCTION)),
+            )
+            self._db.execute(
+                "INSERT INTO tasks (task_id, goal_id, role, classification, domains, categories,"
+                " requirements_digest, criteria_digest, state, attempt_budget, created_at, kind,"
+                " reviews_execution, criteria_count, acceptance)"
+                " VALUES (?, ?, 'reviewer', ?, ?, ?, ?, ?, 'pending', 1, ?, 'review', ?, ?,"
+                " 'not_applicable')",
+                (
+                    review_task,
+                    str(goal[0][0]),
+                    *columns,
+                    instruction,
+                    draft.criteria_digest,
+                    timestamp(self._clock),
+                    draft.execution_id,
+                    draft.criteria_count,
+                ),
+            )
+            self._db.execute(
+                "INSERT INTO dependencies (task_id, depends_on) VALUES (?, ?)",
+                (review_task, draft.task_id),
+            )
+            self._insert_verification(draft, checks, review_task)
+            self._set_acceptance(draft.task_id, "under_review")
+        return review_task
+
+    # -- reviews --------------------------------------------------------------------------
+
+    def reviews_to_settle(self) -> tuple[EndedReview, ...]:
+        """Ended review tasks of writers still under review, whose latest attempt (if any)
+        has not been handled yet."""
+        rows = self._db.query(
+            "SELECT r.task_id, v.verification_id, v.task_id, v.execution_id, r.state,"
+            " e.execution_id, e.vendor, a.execution_id IS NOT NULL"
+            " FROM verifications v JOIN tasks r ON r.task_id = v.review_task"
+            " JOIN tasks w ON w.task_id = v.task_id"
+            " LEFT JOIN executions e ON e.task_id = r.task_id AND e.attempt = ("
+            "  SELECT max(attempt) FROM executions WHERE task_id = r.task_id)"
+            " LEFT JOIN artifacts a ON a.execution_id = e.execution_id"
+            " WHERE v.verdict IS NULL AND w.acceptance = 'under_review'"
+            " AND r.state IN ('draft_ready', 'failed', 'interrupted', 'cancelled', 'abandoned')"
+            " AND (e.execution_id IS NULL OR NOT EXISTS ("
+            "  SELECT 1 FROM review_replies p WHERE p.review_execution = e.execution_id))"
+            " ORDER BY v.created_at, v.verification_id"
+        )
+        try:
+            return tuple(
+                EndedReview(
+                    review_task=str(review),
+                    verification_id=str(verification),
+                    writer_task=str(writer),
+                    writer_execution=str(writer_execution),
+                    state=TaskState(str(state)),
+                    execution_id=None if execution is None else str(execution),
+                    vendor=None if vendor is None else str(vendor),
+                    has_reply=bool(has_reply),
+                )
+                for (
+                    review,
+                    verification,
+                    writer,
+                    writer_execution,
+                    state,
+                    execution,
+                    vendor,
+                    has_reply,
+                ) in rows
+            )
+        except ValueError:
+            raise StateError("a stored task is invalid") from None
+
+    def is_current(self, review: EndedReview) -> bool:
+        """Whether the reviewed version is still the writer's current, valid draft."""
+        rows = self._db.query(
+            "SELECT v.invalidated_at IS NULL AND v.execution_id = ("
+            " SELECT e.execution_id FROM executions e WHERE e.task_id = v.task_id"
+            " AND e.status = 'success' ORDER BY e.attempt DESC LIMIT 1)"
+            " FROM verifications v WHERE v.verification_id = ?",
+            (review.verification_id,),
+        )
+        return bool(rows and rows[0][0])
+
+    def reply(self, review: EndedReview) -> bytes:
+        rows = self._db.query(
+            "SELECT digest FROM artifacts WHERE execution_id = ?", (review.execution_id,)
+        )
+        if not rows:
+            raise StateError("the review has no reply")
+        return self._content.read(str(rows[0][0]))
+
+    def settle_review(
+        self,
+        review: EndedReview,
+        outcome: ReplyOutcome | None,
+        verdict: Verdict | None,
+        then: Next | None,
+    ) -> None:
+        """Record what the review produced and apply its result to the writer, all in one
+        transaction (D-049). ``outcome=None`` is an attempt without a usable reply; ``then``
+        is ``None`` for a stale reply, which changes no writer."""
+        if (outcome == "valid") != (verdict is not None):
+            raise StateError("a verdict belongs to a valid reply and to nothing else")
+        with self._db.transaction():
+            now = timestamp(self._clock)
+            if review.execution_id is not None:
+                self._db.execute(
+                    "INSERT INTO review_replies (review_execution, verification_id, outcome,"
+                    " decided_at) VALUES (?, ?, ?, ?)",
+                    (review.execution_id, review.verification_id, outcome or "no_reply", now),
+                )
+            if verdict is not None:
+                corrections = None
+                if verdict.corrections:
+                    corrections = self._content.write(verdict.corrections)
+                    self._db.execute(
+                        "INSERT INTO content (digest, size) VALUES (?, ?)"
+                        " ON CONFLICT (digest) DO UPDATE SET removed_at = NULL",
+                        (corrections, len(verdict.corrections)),
+                    )
+                changed = self._db.execute(
+                    "UPDATE verifications SET verdict = ?, reviewer_execution = ?,"
+                    " reviewer_vendor = ?, criteria_passed = ?, criteria_failed = ?,"
+                    " criteria_unclear = ?, corrections_digest = ?, decided_at = ?"
+                    " WHERE verification_id = ? AND verdict IS NULL",
+                    (
+                        _VERDICTS[verdict.outcome],
+                        review.execution_id,
+                        review.vendor,
+                        verdict.passed,
+                        verdict.failed,
+                        verdict.unclear,
+                        corrections,
+                        now,
+                        review.verification_id,
+                    ),
+                )
+                if changed != 1:
+                    raise ConflictError("the version already has a verdict")
+            if then is None:
+                return
+            if then is Next.REVISE:
+                self._start_revision(review.verification_id, "automatic")
+            else:
+                self._set_acceptance(review.writer_task, _ACCEPTANCE[then])
+
+    def reopen_reviews(self) -> None:
+        """A writer waiting on an incomplete review is under review again once the owner has
+        retried its review task."""
+        with self._db.transaction():
+            self._db.execute(
+                "UPDATE tasks SET acceptance = 'under_review'"
+                " WHERE acceptance = 'review_incomplete' AND EXISTS ("
+                "  SELECT 1 FROM verifications v JOIN tasks r ON r.task_id = v.review_task"
+                "  WHERE v.task_id = tasks.task_id AND v.invalidated_at IS NULL"
+                "  AND v.verdict IS NULL AND r.state IN ('pending', 'running'))"
+            )
+
+    # -- revisions ------------------------------------------------------------------------
+
+    def start_revision(
+        self, verification_id: str, started_by: Literal["automatic", "owner"]
+    ) -> None:
+        with self._db.transaction():
+            self._start_revision(verification_id, started_by)
+
+    def revision_sources(self, task_id: str) -> tuple[str, str | None, str] | None:
+        """The previous draft, the corrections digest (``None`` after failed checks) and the
+        verification of the task's latest revision, or ``None`` if it was never revised."""
+        rows = self._db.query(
+            "SELECT v.execution_id, v.corrections_digest, v.verification_id"
+            " FROM revisions r JOIN verifications v ON v.verification_id = r.verification_id"
+            " WHERE r.task_id = ? ORDER BY r.started_at DESC, v.round DESC LIMIT 1",
+            (task_id,),
+        )
+        if not rows:
+            return None
+        execution, corrections, verification = rows[0]
+        return str(execution), None if corrections is None else str(corrections), str(verification)
+
+    # -- helpers --------------------------------------------------------------------------
+
+    def _insert_verification(self, draft: Draft, checks: str, review_task: str | None) -> str:
+        verification_id = new_identifier()
+        self._db.execute(
+            "INSERT INTO verifications (verification_id, task_id, execution_id, digest, level,"
+            " round, checks, review_task, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                verification_id,
+                draft.task_id,
+                draft.execution_id,
+                draft.digest,
+                draft.level.value,
+                draft.round,
+                checks,
+                review_task,
+                timestamp(self._clock),
+            ),
+        )
+        return verification_id
+
+    def _set_acceptance(self, task_id: str, acceptance: str) -> None:
+        self._db.execute(
+            "UPDATE tasks SET acceptance = ? WHERE task_id = ? AND kind = 'work'",
+            (acceptance, task_id),
+        )
+
+    def _start_revision(self, verification_id: str, started_by: str) -> None:
+        rows = self._db.query(
+            "SELECT t.task_id, t.state, t.revision_round FROM verifications v"
+            " JOIN tasks t ON t.task_id = v.task_id WHERE v.verification_id = ?",
+            (verification_id,),
+        )
+        if not rows:
+            raise StateError("the verification does not exist")
+        task_id, state, round_ = rows[0]
+        if state != "draft_ready":
+            raise ConflictError("only a finished draft can be revised")
+        automatic = started_by == "automatic"
+        now = timestamp(self._clock)
+        self._db.execute(
+            "INSERT INTO revisions (verification_id, task_id, started_by, round, started_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (
+                verification_id,
+                str(task_id),
+                started_by,
+                int(str(round_)) + 1 if automatic else None,
+                now,
+            ),
+        )
+        self._db.execute(
+            "UPDATE tasks SET state = 'pending', attempt_budget = attempt_budget + 1,"
+            " ended_at = NULL, ready_since = NULL, cancel_requested_at = NULL,"
+            " wait_reason = NULL, wait_destination = NULL, acceptance = 'drafting',"
+            " revision_round = revision_round + ? WHERE task_id = ?",
+            (1 if automatic else 0, str(task_id)),
+        )
+        self._db.execute(
+            "UPDATE verifications SET invalidated_at = ? WHERE task_id = ?"
+            " AND invalidated_at IS NULL",
+            (now, str(task_id)),
+        )
+
+
+_VERDICTS = {Outcome.PASS: "pass", Outcome.FAIL: "fail", Outcome.INCONCLUSIVE: "inconclusive"}
+_ACCEPTANCE = {
+    Next.ACCEPT: "accepted",
+    Next.AWAIT_OWNER: "awaiting_owner",
+    Next.REVIEW_FAILED: "review_failed",
+    Next.REVIEW_INCONCLUSIVE: "review_inconclusive",
+    Next.REVIEW_INCOMPLETE: "review_incomplete",
+}

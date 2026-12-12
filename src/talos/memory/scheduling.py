@@ -9,10 +9,12 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
+from talos.council.levels import ReviewLevel
 from talos.errors import ConflictError, StateError
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
 from talos.memory.records import TaskState, label_from, parse_time, timestamp
+from talos.memory.verification import LEVEL
 from talos.models import ContentItem, ContentLabel, StrictModel
 from talos.sentinel.authorizer import Clock
 
@@ -63,6 +65,16 @@ class TaskFacts(StrictModel):
     own_content_intact: bool
     dependencies: tuple[tuple[str, TaskState], ...]
     inputs: tuple[InputDraft, ...]
+    kind: Literal["work", "review"] = "work"
+    reviews_execution: str | None = None
+    """For a review task: the exact draft version it reviews."""
+    unverified: tuple[str, ...] = ()
+    """Dependencies with a draft that is not accepted (D-047)."""
+    acceptance: str = "drafting"
+    level: ReviewLevel = ReviewLevel.NONE
+    revision_round: int = 0
+    reviewer_waiting: WaitReason | None = None
+    """For a writer under review: why its review task waits, if it does."""
 
 
 class DestinationState(StrictModel):
@@ -96,17 +108,42 @@ class SchedulingStore:
 
     def facts(self, task_id: str) -> TaskFacts:
         rows = self._db.query(
-            "SELECT t.goal_id, t.role, t.classification, t.domains, t.categories, t.state,"
+            "SELECT t.goal_id, t.role, t.classification, t.domains, t.categories, t.state,"  # noqa: S608
             " g.priority, g.scope, t.created_at, t.ready_since, t.wait_reason,"
             " t.wait_destination, t.cancel_requested_at, t.requirements_digest,"
-            " t.criteria_digest, g.text_digest"
+            " t.criteria_digest, g.text_digest, t.kind, t.reviews_execution, t.acceptance,"
+            " " + LEVEL + ", t.revision_round"
             " FROM tasks t JOIN goals g ON g.goal_id = t.goal_id WHERE t.task_id = ?",
             (task_id,),
         )
         if not rows:
             raise StateError("the task does not exist")
         (goal_id, role, level, domains, categories, state, priority, scope, created,
-         ready, reason, destination, cancel, requirements, criteria, text) = rows[0]  # fmt: skip
+         ready, reason, destination, cancel, requirements, criteria, text, kind,
+         reviews, acceptance, review_level, round_) = rows[0]  # fmt: skip
+        unverified: tuple[str, ...] = ()
+        if kind == "work":
+            unverified = tuple(
+                str(d)
+                for (d,) in self._db.query(
+                    "SELECT d.depends_on FROM dependencies d"  # noqa: S608
+                    " JOIN tasks t ON t.task_id = d.depends_on"
+                    " JOIN goals g ON g.goal_id = t.goal_id"
+                    " WHERE d.task_id = ? AND " + LEVEL + " <> 'none'"
+                    " AND t.acceptance <> 'accepted' AND (t.state = 'draft_ready'"
+                    "  OR (t.state IN ('pending', 'running')"
+                    "  AND EXISTS (SELECT 1 FROM revisions r WHERE r.task_id = t.task_id)))"
+                    " ORDER BY d.depends_on",
+                    (task_id,),
+                )
+            )
+        waiting = self._db.query(
+            "SELECT r.wait_reason FROM verifications v JOIN tasks r ON r.task_id = v.review_task"
+            " WHERE v.task_id = ? AND v.invalidated_at IS NULL"
+            " ORDER BY v.created_at DESC LIMIT 1",
+            (task_id,),
+        )
+        reviewer_waiting = waiting[0][0] if waiting else None
         dependencies = tuple(
             (str(d), _state(s))
             for d, s in self._db.query(
@@ -142,6 +179,15 @@ class SchedulingStore:
                 ),
                 dependencies=dependencies,
                 inputs=inputs,
+                kind="review" if kind == "review" else "work",
+                reviews_execution=None if reviews is None else str(reviews),
+                unverified=unverified,
+                acceptance=str(acceptance),
+                level=ReviewLevel(str(review_level)),
+                revision_round=int(str(round_)),
+                reviewer_waiting=None
+                if reviewer_waiting is None
+                else WaitReason(str(reviewer_waiting)),
             )
         except ValueError:
             raise StateError("a stored task is invalid") from None
