@@ -46,6 +46,15 @@ class Draft(StrictModel):
     criteria_digest: str
 
 
+class SourceItem(StrictModel):
+    """A stored draft or correction a request carries, with its label and where it came from."""
+
+    kind: Literal["input", "previous_draft", "corrections", "reviewed_draft"]
+    reference: str
+    digest: str
+    label: ContentLabel
+
+
 class EndedReview(StrictModel):
     """A review task that ended while its writer was under review."""
 
@@ -230,6 +239,72 @@ class VerificationStore:
         if len(rows) < 2:
             raise StateError("the draft under review does not exist")
         return derive_label([label_from(*row) for row in rows])
+
+    def review_sources(
+        self, reviewed_execution: str
+    ) -> tuple[str, ContentLabel, tuple[SourceItem, ...]]:
+        """For a review of this version: the writer task, its label, then the draft under review
+        and every input draft that version was sent, in order (D-050)."""
+        writer = self._db.query(
+            "SELECT t.task_id, t.classification, t.domains, t.categories FROM executions e"
+            " JOIN tasks t ON t.task_id = e.task_id WHERE e.execution_id = ?",
+            (reviewed_execution,),
+        )
+        if not writer:
+            raise StateError("the draft under review does not exist")
+        task_id, *columns = writer[0]
+        items = [self._artifact_item("reviewed_draft", reviewed_execution)]
+        for (source,) in self._db.query(
+            "SELECT source_execution FROM attempt_sources WHERE execution_id = ?"
+            " AND kind = 'input' ORDER BY position",
+            (reviewed_execution,),
+        ):
+            items.append(self._artifact_item("input", str(source)))
+        return str(task_id), label_from(*columns), tuple(items)
+
+    def revision_items(self, task_id: str) -> tuple[SourceItem, ...]:
+        """What a revision attempt adds: the previous draft and, after a failing review, the
+        corrections, labelled as the review that wrote them. Empty for a task never revised."""
+        sources = self.revision_sources(task_id)
+        if sources is None:
+            return ()
+        previous, corrections, verification = sources
+        items = [self._artifact_item("previous_draft", previous)]
+        if corrections is not None:
+            rows = self._db.query(
+                "SELECT r.classification, r.domains, r.categories FROM verifications v"
+                " JOIN tasks r ON r.task_id = v.review_task WHERE v.verification_id = ?",
+                (verification,),
+            )
+            if not rows:
+                raise StateError("the review behind these corrections does not exist")
+            items.append(
+                SourceItem(
+                    kind="corrections",
+                    reference=verification,
+                    digest=corrections,
+                    label=label_from(*rows[0]),
+                )
+            )
+        return tuple(items)
+
+    def _artifact_item(self, kind: str, execution_id: str) -> SourceItem:
+        rows = self._db.query(
+            "SELECT digest, classification, domains, categories FROM artifacts"
+            " WHERE execution_id = ?",
+            (execution_id,),
+        )
+        if not rows:
+            raise StateError("a source draft does not exist")
+        digest, *columns = rows[0]
+        return SourceItem.model_validate(
+            {
+                "kind": kind,
+                "reference": execution_id,
+                "digest": str(digest),
+                "label": label_from(*columns),
+            }
+        )
 
     # -- reviews --------------------------------------------------------------------------
 

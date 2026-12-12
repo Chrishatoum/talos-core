@@ -47,6 +47,8 @@ class InputDraft(StrictModel):
     digest: str | None
     label: ContentLabel | None
     intact: bool
+    execution_id: str | None = None
+    """The attempt that produced the draft, recorded as a source when it is sent."""
 
 
 class TaskFacts(StrictModel):
@@ -194,7 +196,8 @@ class SchedulingStore:
 
     def _draft(self, source: str) -> tuple[object, ...] | None:
         rows = self._db.query(
-            "SELECT a.digest, a.classification, a.domains, a.categories FROM artifacts a"
+            "SELECT a.digest, a.classification, a.domains, a.categories, a.execution_id"
+            " FROM artifacts a"
             " JOIN executions e ON e.execution_id = a.execution_id"
             " WHERE e.task_id = ? AND e.status = 'success' ORDER BY e.attempt DESC LIMIT 1",
             (source,),
@@ -205,12 +208,13 @@ class SchedulingStore:
         draft = self._draft(source)
         if draft is None:
             return InputDraft(task_id=source, digest=None, label=None, intact=False)
-        digest, level, domains, categories = draft
+        digest, level, domains, categories, execution = draft
         return InputDraft(
             task_id=source,
             digest=str(digest),
             label=label_from(level, domains, categories),
             intact=self._content.intact(str(digest)),
+            execution_id=str(execution),
         )
 
     def input_content(self, task_id: str) -> tuple[ContentItem, ...]:

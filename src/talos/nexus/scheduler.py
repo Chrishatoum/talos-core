@@ -18,8 +18,10 @@ from talos.forge.contract import ProviderStatus
 from talos.forge.dispatcher import Dispatcher, DispatchRequest
 from talos.memory.records import Records
 from talos.memory.scheduling import NAMES_DESTINATION, SchedulingStore, TaskFacts, WaitReason
+from talos.memory.verification import VerificationStore
 from talos.nexus.readiness import effective_label, readiness
 from talos.nexus.requests import build_request
+from talos.nexus.review import ReviewStep
 from talos.nexus.router import RoutingTable, route
 from talos.sentinel.authorizer import Clock, DisclosureDeniedError
 from talos.sentinel.policy import ReasonCode
@@ -65,8 +67,11 @@ class Scheduler:
         table: RoutingTable,
         capacity: CapacityLimiter,
         clock: Clock,
+        verification: VerificationStore,
     ) -> None:
         self._dispatcher = dispatcher
+        self._verification = verification
+        self._review = ReviewStep(verification, store)
         self._store = store
         self._records = records
         self._registry = registry
@@ -169,6 +174,7 @@ class Scheduler:
                 if facts.wait_reason is WaitReason.AWAITING_APPROVAL:
                     self._store.set_waiting(facts.task_id, None, None)
         self._store.expire_cooldowns()
+        self._review.advance()  # checks, verdicts and revisions before readiness (D-049)
         now = self._clock()
         ready: list[TaskFacts] = []
         for facts in self._store.pending():
@@ -184,7 +190,18 @@ class Scheduler:
         ready.sort(key=lambda f: (-effective_priority(f, now), f.ready_since or now, f.task_id))
         states = self._store.destination_states()
         for facts in ready:
-            chosen = route(facts, effective_label(facts), self._registry, self._table, states, now)
+            excluded: frozenset[str] | None = frozenset()
+            if facts.kind == "review" and facts.reviews_execution is not None:
+                excluded = self._verification.contributors(facts.reviews_execution)
+            chosen = route(
+                facts,
+                effective_label(facts),
+                self._registry,
+                self._table,
+                states,
+                now,
+                excluded_vendors=excluded,
+            )
             if chosen.reason != "chosen" or chosen.destination_id is None:
                 reason = _ROUTE_REASONS[chosen.reason]
                 destination = chosen.destination_id if reason in NAMES_DESTINATION else None
@@ -200,7 +217,9 @@ class Scheduler:
                 self._wait(facts.task_id, WaitReason.CAPACITY, destination_id)
                 self._store.record_route(facts.task_id, destination_id, "capacity")
                 continue
-            request = build_request(facts, destination_id, self._store, self._records)
+            request = build_request(
+                facts, destination_id, self._store, self._records, self._verification
+            )
             if isinstance(request, WaitReason):
                 self._wait(facts.task_id, request, None)
                 self._store.record_route(facts.task_id, None, request.value)

@@ -39,7 +39,12 @@ def route(
     table: RoutingTable,
     states: Mapping[str, DestinationState],
     now: datetime,
+    excluded_vendors: frozenset[str] | None = frozenset(),
 ) -> Route:
+    """``excluded_vendors`` are the vendors that contributed to a draft under review (D-045).
+    ``None`` means the lineage is unknown, so no destination is independent."""
+    if excluded_vendors is None:
+        return Route(None, "no_destination")
     if not facts.scope or not label.domains <= facts.scope:
         return Route(None, "policy_blocked")
     if label.classification is Classification.SECRET:
@@ -50,6 +55,8 @@ def route(
         if destination is None or not destination.enabled:
             continue
         if destination.kind not in _PROCESSORS or facts.role not in roles:
+            continue
+        if destination.vendor in excluded_vendors:
             continue
         if (
             label.classification in _LOCAL_ONLY

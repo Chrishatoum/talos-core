@@ -8,6 +8,7 @@ import pytest
 from talos.council.criteria import encode_criteria
 from talos.forge.dispatcher import DispatchRequest
 from talos.memory.scheduling import SchedulingStore, WaitReason
+from talos.memory.verification import VerificationStore
 from talos.models import Classification, Purpose
 from talos.nexus.requests import build_request
 from tests.memory_world import MemoryWorld, label, memory_world
@@ -26,7 +27,8 @@ def store(world: MemoryWorld) -> SchedulingStore:
 
 
 def build(world: MemoryWorld, store: SchedulingStore, task_id: str) -> DispatchRequest | WaitReason:
-    return build_request(store.facts(task_id), "fake-local", store, world.records)
+    verification = VerificationStore(world.database, world.content, world.clock)
+    return build_request(store.facts(task_id), "fake-local", store, world.records, verification)
 
 
 def test_request_holds_only_stored_text_with_stored_labels(

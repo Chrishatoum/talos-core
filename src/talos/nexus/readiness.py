@@ -43,6 +43,8 @@ def readiness(facts: TaskFacts) -> WaitReason | None:
         return WaitReason.CONTENT_DAMAGED
     if any(state in _UNRESOLVED for state in states.values()):
         return WaitReason.DEPENDENCY_UNRESOLVED
+    if facts.kind == "work" and facts.unverified:
+        return WaitReason.DEPENDENCY_UNVERIFIED  # dependents start only on accepted drafts
     if any(state is not TaskState.DRAFT_READY for state in states.values()):
         return WaitReason.DEPENDENCIES
     if facts.wait_reason in _KEPT:
