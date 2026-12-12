@@ -171,7 +171,9 @@ class VerificationStore:
         """Record failed checks and apply their result in one transaction (D-049)."""
         with self._db.transaction():
             verification_id = self._insert_verification(draft, "failed", None)
-            if then == "revise":
+            if self._stopped(draft.task_id):
+                self._set_acceptance(draft.task_id, "review_incomplete")
+            elif then == "revise":
                 self._start_revision(verification_id, "automatic")
             else:
                 self._set_acceptance(draft.task_id, "review_failed")
@@ -183,11 +185,15 @@ class VerificationStore:
 
     def open_review(
         self, draft: Draft, checks: Literal["passed", "skipped"], label: ContentLabel
-    ) -> str:
-        """Record the checks and create the one review task for this exact version."""
+    ) -> str | None:
+        """Record the checks and create the one review task for this exact version. A writer
+        the owner cancelled gets no review: it waits for the owner instead (``None``)."""
         review_task = new_identifier()
         columns = label_columns(label)
         with self._db.transaction():
+            if self._stopped(draft.task_id):
+                self._set_acceptance(draft.task_id, "review_incomplete")
+                return None
             goal = self._db.query("SELECT goal_id FROM tasks WHERE task_id = ?", (draft.task_id,))
             if not goal:
                 raise StateError("the task does not exist")
@@ -431,6 +437,8 @@ class VerificationStore:
                     raise ConflictError("the version already has a verdict")
             if then is None:
                 return
+            if then is Next.REVISE and self._stopped(review.writer_task):
+                then = Next.REVIEW_INCOMPLETE
             if then is Next.REVISE:
                 self._start_revision(review.verification_id, "automatic")
             else:
@@ -525,6 +533,13 @@ class VerificationStore:
         )
         return verification_id
 
+    def _stopped(self, task_id: str) -> bool:
+        """The owner asked this writer, or its goal, to stop."""
+        rows = self._db.query(
+            "SELECT cancel_requested_at IS NOT NULL FROM tasks WHERE task_id = ?", (task_id,)
+        )
+        return bool(rows) and bool(rows[0][0])
+
     def _set_acceptance(self, task_id: str, acceptance: str) -> None:
         self._db.execute(
             "UPDATE tasks SET acceptance = ? WHERE task_id = ? AND kind = 'work'",
@@ -543,6 +558,8 @@ class VerificationStore:
         if state != "draft_ready":
             raise ConflictError("only a finished draft can be revised")
         automatic = started_by == "automatic"
+        if automatic and self._stopped(str(task_id)):
+            raise ConflictError("a cancelled task is never revised automatically")
         now = timestamp(self._clock)
         self._db.execute(
             "INSERT INTO revisions (verification_id, task_id, started_by, round, started_at)"

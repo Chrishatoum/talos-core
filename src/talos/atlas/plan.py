@@ -21,6 +21,8 @@ MAX_INPUTS = 30
 """A dispatch holds at most 32 items: the instruction, the criteria and the inputs."""
 MAX_CHECKED_INPUTS = 28
 """A checked or reviewed task may be revised or reviewed, which adds two items."""
+MAX_CHECKED_BUDGET = 8
+"""Each automatic revision adds one attempt, and two rounds must fit under the ceiling of 10."""
 
 Identifier = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 
@@ -103,6 +105,8 @@ def validate_plan(plan: Plan, registry: PolicyRegistry) -> tuple[str, ...]:
             raise PlanError("a reviewed task needs at least one criterion")
         if level is not ReviewLevel.NONE and len(task.inputs) > MAX_CHECKED_INPUTS:
             raise PlanError("a checked or reviewed task takes more than 28 inputs")
+        if level is not ReviewLevel.NONE and task.attempt_budget > MAX_CHECKED_BUDGET:
+            raise PlanError("a checked or reviewed task has a budget above 8")
         if task.key in tasks:
             raise PlanError("two tasks share a key")
         tasks[task.key] = task

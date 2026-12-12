@@ -155,8 +155,15 @@ def test_valid_fail_revises_until_round_two_then_waits_for_owner(world: MemoryWo
     assert world.database.query("SELECT count(*) FROM revisions") == [(2,)]
 
 
+def at_ceiling(world: MemoryWorld, task_id: str) -> None:
+    """Plans cap a checked task's budget at 8; owner retries can still raise it to 10."""
+    with world.database.transaction():
+        world.database.execute("UPDATE tasks SET attempt_budget = 10 WHERE task_id = ?", (task_id,))
+
+
 def test_budget_ten_ends_review_failed(world: MemoryWorld) -> None:
-    ids = plan(world, L.CHECKS, checks=StructureChecks(max_bytes=1), budget=10)
+    ids = plan(world, L.CHECKS, checks=StructureChecks(max_bytes=1), budget=8)
+    at_ceiling(world, ids["w"])
     finish_with_draft(world, ids["w"], b"too long")
     step(world).advance()
     assert task(world, ids["w"]) == ("draft_ready", "review_failed", 0, 10)

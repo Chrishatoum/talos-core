@@ -58,6 +58,11 @@ def ended_review(world: MemoryWorld, store: VerificationStore, review_task: str,
     return reviews[0]
 
 
+def opened(review: str | None) -> str:
+    assert review is not None
+    return review
+
+
 def test_drafts_to_verify_lists_only_unverified_latest_drafts(
     world: MemoryWorld, store: VerificationStore
 ) -> None:
@@ -82,7 +87,7 @@ def test_open_review_creates_one_task_and_repeating_raises(
     ids = writer(world)
     finish_with_draft(world, ids["w"])
     draft = one_draft(store)
-    review = store.open_review(draft, "passed", label())
+    review = opened(store.open_review(draft, "passed", label()))
     assert row(
         world,
         "SELECT kind, role, reviews_execution, attempt_budget, acceptance, state, criteria_count"
@@ -109,7 +114,7 @@ def test_record_reply_twice_for_one_execution_raises(
 ) -> None:
     ids = writer(world)
     finish_with_draft(world, ids["w"])
-    review = store.open_review(one_draft(store), "passed", label())
+    review = opened(store.open_review(one_draft(store), "passed", label()))
     ended = ended_review(world, store, review, b"reply")
     store.settle_review(ended, "valid", failing(), Next.REVIEW_INCONCLUSIVE)
     assert store.reviews_to_settle() == ()
@@ -128,7 +133,7 @@ def test_settle_with_revise_starts_exactly_one_revision(
 ) -> None:
     ids = writer(world)
     finish_with_draft(world, ids["w"])
-    review = store.open_review(one_draft(store), "passed", label())
+    review = opened(store.open_review(one_draft(store), "passed", label()))
     store.settle_review(
         ended_review(world, store, review, b"reply"), "valid", failing(), Next.REVISE
     )
@@ -201,7 +206,7 @@ def test_corrections_stored_as_content_never_in_rows(
 ) -> None:
     ids = writer(world)
     finish_with_draft(world, ids["w"])
-    review = store.open_review(one_draft(store), "passed", label())
+    review = opened(store.open_review(one_draft(store), "passed", label()))
     store.settle_review(
         ended_review(world, store, review, b"reply"), "valid", failing(), Next.REVISE
     )
@@ -237,7 +242,7 @@ def test_settle_without_a_reply_records_no_reply_and_spends_nothing(
 ) -> None:
     ids = writer(world)
     finish_with_draft(world, ids["w"])
-    review = store.open_review(one_draft(store), "passed", label())
+    review = opened(store.open_review(one_draft(store), "passed", label()))
     finish_with_draft(world, review, status=ProviderStatus.TIMEOUT, vendor="c")
     ended = store.reviews_to_settle()[0]
     assert ended.execution_id is not None and not ended.has_reply
@@ -255,7 +260,7 @@ def test_settle_without_a_reply_records_no_reply_and_spends_nothing(
 def test_stale_settle_changes_no_writer(world: MemoryWorld, store: VerificationStore) -> None:
     ids = writer(world)
     finish_with_draft(world, ids["w"])
-    review = store.open_review(one_draft(store), "passed", label())
+    review = opened(store.open_review(one_draft(store), "passed", label()))
     ended = ended_review(world, store, review, b"reply")
     before = world.database.query("SELECT * FROM tasks WHERE task_id = ?", (ids["w"],))
     store.settle_review(ended, "stale", None, None)
@@ -267,7 +272,7 @@ def test_stale_settle_changes_no_writer(world: MemoryWorld, store: VerificationS
 def test_valid_outcome_needs_a_verdict(world: MemoryWorld, store: VerificationStore) -> None:
     ids = writer(world)
     finish_with_draft(world, ids["w"])
-    review = store.open_review(one_draft(store), "passed", label())
+    review = opened(store.open_review(one_draft(store), "passed", label()))
     ended = ended_review(world, store, review, b"reply")
     with pytest.raises(StateError):
         store.settle_review(ended, "valid", None, Next.ACCEPT)
@@ -285,7 +290,7 @@ def test_facts_report_unverified_dependencies(world: MemoryWorld, store: Verific
         ReviewLevel.INDEPENDENT,
         "drafting",
     )
-    review = store.open_review(one_draft(store), "passed", label(Classification.INTERNAL))
+    review = opened(store.open_review(one_draft(store), "passed", label(Classification.INTERNAL)))
     review_facts = scheduling(world).facts(review)
     assert review_facts.kind == "review"
     assert review_facts.reviews_execution == row(world, "SELECT execution_id FROM verifications")[0]
@@ -308,7 +313,7 @@ def test_level_none_drafts_never_hold_dependents(world: MemoryWorld) -> None:
 def test_reopen_after_review_retry(world: MemoryWorld, store: VerificationStore) -> None:
     ids = writer(world)
     finish_with_draft(world, ids["w"])
-    review = store.open_review(one_draft(store), "passed", label())
+    review = opened(store.open_review(one_draft(store), "passed", label()))
     finish_with_draft(world, review, status=ProviderStatus.TIMEOUT, vendor="c")
     store.settle_review(store.reviews_to_settle()[0], None, None, Next.REVIEW_INCOMPLETE)
     scheduling(world).retry(review)

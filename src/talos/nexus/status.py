@@ -59,6 +59,17 @@ def _pending(facts: TaskFacts) -> str:
     return f"Pending: {facts.wait_reason.value}{where}"
 
 
+_BLOCKED = frozenset(
+    {
+        WaitReason.AWAITING_APPROVAL,
+        WaitReason.POLICY_BLOCKED,
+        WaitReason.INPUT_TOO_LARGE,
+        WaitReason.CONTENT_DAMAGED,
+    }
+)
+"""Waits of a review task that only the owner can end; the writer's status names them."""
+
+
 def _draft(facts: TaskFacts) -> str:
     if facts.level is ReviewLevel.NONE:
         return _ACCEPTED[ReviewLevel.NONE]  # accepted at once (D-043)
@@ -69,5 +80,7 @@ def _draft(facts: TaskFacts) -> str:
     if facts.acceptance == "under_review":
         if facts.reviewer_waiting is WaitReason.NO_DESTINATION:
             return "Awaiting reviewer"
+        if facts.reviewer_waiting in _BLOCKED:
+            return f"Under review: {facts.reviewer_waiting.value}"  # needs the owner to unblock
         return "Under review"
     return "Draft ready · checking"

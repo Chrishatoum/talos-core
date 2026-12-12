@@ -507,8 +507,8 @@ mypy clean. Not part of the application: nothing under `src/talos` imports it. I
 private capacity counter for the worker slots, which is acceptable in a test tool.
 
 ## Phase 5: Independent review
-**Status: all 11 plan tasks implemented on `phase-5`, fake workers only; awaiting the final
-review and owner sign-off. Not merged, not pushed.** Design and plan approved 2026-12-12
+**Status: all 11 plan tasks implemented on `phase-5`, fake workers only; final review done and
+its findings fixed; awaiting owner sign-off. Not merged, not pushed.** Design and plan approved 2026-12-12
 (D-039 to D-043, D-045 to D-050): `docs/design/phase-5-review.md`,
 `docs/design/phase-5-plan.md`.
 
@@ -538,8 +538,30 @@ exception): with two vendors, a second-round draft waits for a third vendor or t
   no eligible reviewer), statuses only.
 - Plans: tasks that are checked or reviewed take at most 28 inputs.
 
+### Final review (one fresh reviewer, whole branch)
+Verdict "with fixes". Independence, strict verdicts, binding to the exact version, atomic
+results and reviewer-text privacy held. Fixed, each with a test that failed first:
+- **Critical:** after the owner cancelled a writer or its goal, a finished draft could still be
+  sent to a reviewer or revised (spending a round), and the revision erased the cancel
+  request. Now nothing automatic starts for a cancelled writer (I-057).
+- **Important:** some "your decision" states had no working command; `task abandon` now ends
+  them (I-058), and plans cap checked or reviewed budgets at 8 so revisions are never
+  silently disabled (I-059).
+- **Important:** a writer read "Under review" while its review waited for the owner; it now
+  names the reason (I-060).
+
+**Deferred minors:** the no-reply settle path skips the version check (unreachable today);
+the latest revision is picked by timestamp; an undecodable check spec stops the cycle
+instead of one task; the heading check matches by prefix, including inside code blocks;
+status wording for an owner revision at round 0 and for a checks-only failure; a
+damaged-draft writer can be abandoned but not re-checked.
+
 ### Rulings and choices awaiting review
-I-045 to I-056 in DECISIONS.md.
+I-045 to I-060 in DECISIONS.md.
+
+### Deferred issues
+The minors above; Ubuntu untested; `independent_and_owner` cannot finish before Phase 6
+(dependents wait); code tests wait for the isolation gate (D-042).
 
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and

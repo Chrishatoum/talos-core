@@ -21,6 +21,7 @@ from tests.layout import Layout
 from tests.memory_world import MemoryWorld, memory_world
 from tests.scheduler_world import REVIEW_TABLE, build_scheduler
 from tests.scheduling_world import finish_with_draft, goal_of, planned, store_plan
+from tests.unit.test_review_step import at_ceiling
 
 L = ReviewLevel
 
@@ -116,14 +117,29 @@ def test_awaiting_reviewer_and_review_failed(world: MemoryWorld) -> None:
 
     scheduling.set_waiting(the_review(world), WaitReason.NO_DESTINATION, None)
     assert status(world, task) == "Awaiting reviewer"
-    failing = writer(world, L.CHECKS, checks=StructureChecks(max_bytes=1), budget=10)
+    failing = writer(world, L.CHECKS, checks=StructureChecks(max_bytes=1), budget=8)
+    at_ceiling(world, failing)
     finish_with_draft(world, failing, b"too long")
     advance(world)
     assert status(world, failing) == "Review failed: your decision"
 
 
+@pytest.mark.parametrize(
+    "reason", ["awaiting_approval", "policy_blocked", "input_too_large", "content_damaged"]
+)
+def test_under_review_says_why_the_review_waits(world: MemoryWorld, reason: str) -> None:
+    task = reviewed(world, L.INDEPENDENT, None)
+    scheduling, _ = stores(world)
+    from talos.memory.scheduling import WaitReason
+
+    destination = "fake-cloud-2" if reason == "awaiting_approval" else None
+    scheduling.set_waiting(the_review(world), WaitReason(reason), destination)
+    assert status(world, task) == f"Under review: {reason}"
+
+
 def test_owner_retry_after_review_failed_starts_an_owner_revision(world: MemoryWorld) -> None:
-    task = writer(world, L.CHECKS, checks=StructureChecks(max_bytes=1), budget=10)
+    task = writer(world, L.CHECKS, checks=StructureChecks(max_bytes=1), budget=8)
+    at_ceiling(world, task)
     finish_with_draft(world, task, b"too long")
     advance(world)
     scheduling, verification = stores(world)

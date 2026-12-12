@@ -173,3 +173,15 @@ def test_twenty_eight_inputs_with_review_and_thirty_without_are_accepted() -> No
 def test_fifty_one_criteria_are_refused_by_the_model() -> None:
     with pytest.raises(ValueError):
         task("a", criteria=tuple(b"c" for _ in range(51)))
+
+
+def test_checked_task_budget_leaves_room_for_both_rounds() -> None:
+    # The ceiling is 10 attempts and each revision adds one: 8 is the most that still fits two.
+    validate_plan(plan(task("w", attempt_budget=8, review_level=ReviewLevel.CHECKS)), REGISTRY)
+    validate_plan(plan(task("w", attempt_budget=10)), REGISTRY)
+    with pytest.raises(PlanError):
+        validate_plan(plan(task("w", attempt_budget=9, review_level=ReviewLevel.CHECKS)), REGISTRY)
+    with pytest.raises(PlanError):
+        validate_plan(
+            plan(task("w", attempt_budget=9), review_default=ReviewLevel.INDEPENDENT), REGISTRY
+        )

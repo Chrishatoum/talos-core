@@ -415,6 +415,21 @@ class SchedulingStore:
                     (timestamp(self._clock), task_id),
                 )
                 self._cancel_one(task_id, state, cancelled, cancelling)
+            # Finished drafts still on their way to acceptance: record the request so that no
+            # review or revision starts for them after the owner said stop.
+            for (task,) in self._db.query(
+                "SELECT task_id FROM tasks WHERE goal_id = ? AND kind = 'work'"
+                " AND state = 'draft_ready' AND cancel_requested_at IS NULL"
+                " AND acceptance IN ('drafting', 'checking', 'under_review')"
+                " ORDER BY created_at, task_id",
+                (goal_id,),
+            ):
+                self._event(str(task), "cancel_requested")
+                self._event(str(task), "cancel_after_completion")
+                self._db.execute(
+                    "UPDATE tasks SET cancel_requested_at = ? WHERE task_id = ?",
+                    (timestamp(self._clock), str(task)),
+                )
             return CancelOutcome(tuple(cancelled), tuple(cancelling))
 
     def settle_cancelled(self, task_id: str) -> None:
@@ -465,8 +480,17 @@ class SchedulingStore:
 
     def abandon(self, task_id: str) -> CancelOutcome:
         with self._db.transaction():
-            if self._state_of(task_id) not in ("failed", "interrupted"):
-                raise ConflictError("only a failed or interrupted task can be abandoned")
+            state = self._state_of(task_id)
+            if state not in ("failed", "interrupted") and not self._db.query(
+                "SELECT 1 FROM tasks WHERE task_id = ? AND kind = 'work'"
+                " AND state = 'draft_ready' AND acceptance IN"
+                " ('review_failed', 'review_inconclusive', 'review_incomplete')",
+                (task_id,),
+            ):
+                raise ConflictError(
+                    "only a failed or interrupted task, or a draft waiting for the owner's"
+                    " decision, can be abandoned"
+                )
             self._end(task_id, "abandoned")
             self._event(task_id, "abandoned")
             cancelled: list[str] = []
