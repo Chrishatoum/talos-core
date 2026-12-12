@@ -9,7 +9,7 @@ from collections.abc import Callable
 
 from talos.errors import ConflictError, StateError
 from talos.forge.contract import ProviderStatus, Usage
-from talos.forge.journal import AttemptOutcome, Authorization
+from talos.forge.journal import AttemptOutcome, AttemptSource, Authorization
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
 from talos.memory.records import label_columns, new_identifier, timestamp
@@ -30,10 +30,17 @@ class SqliteJournal:
     # -- begin ---------------------------------------------------------------------------
 
     def begin(
-        self, task_id: str, destination_id: str, decide: Callable[[], Decision]
+        self,
+        task_id: str,
+        destination_id: str,
+        decide: Callable[[], Decision],
+        *,
+        vendor: str | None = None,
+        sources: tuple[AttemptSource, ...] = (),
     ) -> Authorization:
         with self._db.transaction(outermost=True):
             self._require_dispatchable(task_id)
+            self._require_sources(sources)
             decision = decide()
             decision_id = self._save_decision(task_id, decision)
             if not decision.allowed:
@@ -43,19 +50,41 @@ class SqliteJournal:
             )
             execution_id = new_identifier()
             now = timestamp(self._clock)
-            self._db.execute(
-                "INSERT INTO executions (execution_id, task_id, attempt, destination_id,"
-                " decision_id, state, dropped_events, started_at)"
-                " VALUES (?, ?, ?, ?, ?, 'calling', 0, ?)",
-                (
-                    execution_id,
-                    task_id,
-                    int(str(attempts[0][0])) + 1,
-                    destination_id,
-                    decision_id,
-                    now,
-                ),
+            columns = (
+                execution_id,
+                task_id,
+                int(str(attempts[0][0])) + 1,
+                destination_id,
+                decision_id,
+                now,
             )
+            if vendor is None:  # lineage unknown; also the only form older schemas accept
+                self._db.execute(
+                    "INSERT INTO executions (execution_id, task_id, attempt, destination_id,"
+                    " decision_id, state, dropped_events, started_at)"
+                    " VALUES (?, ?, ?, ?, ?, 'calling', 0, ?)",
+                    columns,
+                )
+            else:
+                self._db.execute(
+                    "INSERT INTO executions (execution_id, task_id, attempt, destination_id,"
+                    " decision_id, state, dropped_events, started_at, vendor)"
+                    " VALUES (?, ?, ?, ?, ?, 'calling', 0, ?, ?)",
+                    (*columns, vendor),
+                )
+            for position, source in enumerate(sources):
+                corrections = source.kind == "corrections"
+                self._db.execute(
+                    "INSERT INTO attempt_sources (execution_id, position, kind, source_execution,"
+                    " source_verification) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        execution_id,
+                        position,
+                        source.kind,
+                        None if corrections else source.reference,
+                        source.reference if corrections else None,
+                    ),
+                )
             self._db.execute("UPDATE tasks SET state = 'running' WHERE task_id = ?", (task_id,))
             return Authorization(decision, execution_id)
 
@@ -76,6 +105,24 @@ class SqliteJournal:
         for digest in (requirements, criteria, text):
             if not self._content.intact(str(digest)):
                 raise StateError("the content this task needs is missing or damaged")
+
+    def _require_sources(self, sources: tuple[AttemptSource, ...]) -> None:
+        """Every source must be a finished draft, or a verification with a verdict."""
+        for source in sources:
+            if source.kind == "corrections":
+                rows = self._db.query(
+                    "SELECT 1 FROM verifications WHERE verification_id = ? AND verdict IS NOT NULL",
+                    (source.reference,),
+                )
+            else:
+                rows = self._db.query(
+                    "SELECT 1 FROM executions e JOIN artifacts a"
+                    " ON a.execution_id = e.execution_id"
+                    " WHERE e.execution_id = ? AND e.state = 'finished'",
+                    (source.reference,),
+                )
+            if not rows:
+                raise StateError("an attempt source does not exist")
 
     def _save_decision(self, task_id: str, decision: Decision) -> int:
         self._db.execute(

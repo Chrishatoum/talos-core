@@ -23,7 +23,7 @@ from talos.forge.contract import (
     Usage,
 )
 from talos.forge.events import EventRecorder
-from talos.forge.journal import AttemptOutcome, DispatchJournal
+from talos.forge.journal import AttemptOutcome, AttemptSource, DispatchJournal
 from talos.forge.validation import check_failure, check_reply
 from talos.models import (
     ContentItem,
@@ -71,6 +71,8 @@ class DispatchRequest(StrictModel):
     instruction: ContentItem
     vault_paths: tuple[str, ...] = ()
     context: tuple[ContentItem, ...] = ()
+    sources: tuple[AttemptSource, ...] = ()
+    """Earlier attempts whose drafts or corrections this request carries, recorded with it."""
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     max_output_bytes: int = MAX_OUTPUT_BYTES
 
@@ -179,7 +181,13 @@ class Dispatcher:
         # One transaction saves the decision, spends any single-use grants and starts the
         # attempt. If it fails there is no call. A revocation from another thread can still
         # miss this hand-off; it applies from the next check.
-        authorization = self._journal.begin(request.task_id, destination.destination_id, decide)
+        authorization = self._journal.begin(
+            request.task_id,
+            destination.destination_id,
+            decide,
+            vendor=destination.vendor,
+            sources=request.sources,
+        )
         decision = authorization.decision
         execution_id = authorization.execution_id
         if execution_id is None:

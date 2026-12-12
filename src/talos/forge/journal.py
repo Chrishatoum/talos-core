@@ -6,11 +6,24 @@ attempt are saved together. A provider is called only after it returns an execut
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Annotated, Literal, Protocol
+
+from pydantic import StringConstraints
 
 from talos.forge.contract import ProviderEvent, ProviderStatus, Usage
-from talos.models import ContentItem
+from talos.models import ContentItem, StrictModel
 from talos.sentinel.policy import Decision
+
+
+class AttemptSource(StrictModel):
+    """Something an attempt is sent that came from an earlier attempt: an input draft, the
+    previous draft of a revision, the draft under review, or a verification's corrections.
+
+    Recorded by id, never by bytes, so lineage follows what was actually sent (D-045, D-050).
+    """
+
+    kind: Literal["input", "previous_draft", "corrections", "reviewed_draft"]
+    reference: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 
 
 @dataclass(frozen=True)
@@ -39,11 +52,18 @@ class DispatchJournal(Protocol):
         ...
 
     def begin(
-        self, task_id: str, destination_id: str, decide: Callable[[], Decision]
+        self,
+        task_id: str,
+        destination_id: str,
+        decide: Callable[[], Decision],
+        *,
+        vendor: str | None = None,
+        sources: tuple[AttemptSource, ...] = (),
     ) -> Authorization:
-        """Check the task, call ``decide``, then commit the decision, any spent grants and
-        a ``calling`` attempt in one transaction. Raises before ``decide`` if the task
-        cannot be dispatched."""
+        """Check the task and its sources, call ``decide``, then commit the decision, any
+        spent grants and a ``calling`` attempt with its vendor and sources in one transaction.
+        Raises before ``decide`` if the task cannot be dispatched or a source is unknown.
+        ``vendor=None`` leaves the attempt's lineage unknown."""
         ...
 
     def finish(self, execution_id: str, outcome: AttemptOutcome) -> None:
