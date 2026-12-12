@@ -268,3 +268,33 @@ def test_nothing_in_the_application_starts_a_scheduler() -> None:
 )
 def test_phase_4_rules_detect_a_violation(rule: Rule, source: str) -> None:
     assert rule([("service.py", ast.parse(source))]) == {"service.py"}
+
+
+# Phase 5: council is pure review logic. It sees models and errors only, and nothing on the
+# delivery route depends on it.
+
+
+def council_violations(sources: Sources) -> set[str]:
+    allowed = ("talos.models", "talos.errors", "talos.council")
+    return {
+        name
+        for name, tree in sources
+        for m in imports(tree)
+        if m.startswith("talos") and not any(m == a or m.startswith(a + ".") for a in allowed)
+    }
+
+
+def test_council_imports_only_models_errors_and_itself() -> None:
+    assert council_violations(package("council")) == set()
+
+
+@pytest.mark.parametrize("name", ["forge", "sentinel"])
+def test_delivery_route_does_not_import_council(name: str) -> None:
+    assert importers_of(package(name), ("talos.council",)) == set()
+
+
+@pytest.mark.parametrize(
+    "source", ["from talos.memory.records import Records", "import talos.nexus.router"]
+)
+def test_council_rule_detects_a_violation(source: str) -> None:
+    assert council_violations([("levels.py", ast.parse(source))]) == {"levels.py"}
