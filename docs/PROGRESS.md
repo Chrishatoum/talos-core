@@ -507,13 +507,12 @@ mypy clean. Not part of the application: nothing under `src/talos` imports it. I
 private capacity counter for the worker slots, which is acceptable in a test tool.
 
 ## Phase 5: Independent review
-**Status: design revised after owner review (D-039 to D-043, D-045 to D-048); implementation
-plan drafted for owner review. No code.** `docs/design/phase-5-review.md`,
+**Status: design and plan approved by the owner on 2026-12-12 (D-039 to D-043, D-045 to D-050).
+Implementation in progress on `phase-5`, fake workers only.** `docs/design/phase-5-review.md`,
 `docs/design/phase-5-plan.md`.
 
-Builder's call recorded in the design, open to the owner: a reviewer whose corrections fed a
-revision counts as a contributor to the revised draft (fail closed). With two vendors the
-second round's draft then has no eligible reviewer and waits for the owner.
+A reviewer whose corrections fed a revision counts as a contributor (owner decision, no automatic
+exception): with two vendors, a second-round draft waits for a third vendor or the owner.
 
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and

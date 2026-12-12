@@ -161,3 +161,12 @@ The owner approved the review levels and the two-round revision limit, condition
 | D-046 | A pass must cover every acceptance criterion: criteria get stable ids `c1..cN` when the plan is stored, the reviewer returns exactly one result per id, and a missing, duplicate or unknown id makes the reply malformed. A verdict is bound to the exact draft version (attempt id) and digest; a late reply for an older version is stale, even with identical bytes. | A partial or misdirected verdict must never verify a draft. |
 | D-047 | Dependents wait for acceptance. Under `independent_and_owner` a passing review shows "Verified · awaiting your approval" and dependents keep waiting until Phase 6 supplies the approval. | Owner approval is part of acceptance at that level. |
 | D-048 | Only a recorded failure (a failed structure check or a valid failing verdict) starts an automatic revision. A reviewer timeout, interruption, provider failure or malformed reply ends `review_incomplete` and waits for the owner without spending a round. Restarts keep the two-round cap, and one verdict starts at most one revision, enforced by unique constraints. | An unclear review outcome is not evidence that the draft is wrong. |
+
+## Owner-approved, 2026-12-12 (Phase 5 plan)
+
+The owner approved the Phase 5 plan and kept the corrections reviewer as a contributor: independence takes priority over reviewer availability, with no automatic exception.
+
+| ID | Decision | Rationale |
+|---|---|---|
+| D-049 | Recording a review reply or a check result and applying its resulting state change (acceptance, owner wait, revision) happen in one transaction. | A crash must never strand a recorded failure without its revision. |
+| D-050 | Review attempts record references to the exact drafts they receive: the reviewed draft and every input draft sent. | The disclosure history is complete even for attempts that produce no writer draft. |

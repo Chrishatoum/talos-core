@@ -20,7 +20,11 @@
 
 **Tech Stack:** Python 3.12+ standard library, Pydantic, pytest. No new dependencies.
 
-**Spec:** [phase-5-review.md](phase-5-review.md) (D-039 to D-043, D-045 to D-048). SAFETY.md is normative.
+**Spec:** [phase-5-review.md](phase-5-review.md) (D-039 to D-043, D-045 to D-050). SAFETY.md is normative.
+
+**Owner approval, 2026-12-12:** all 11 tasks approved, with two requirements made explicit (D-049, D-050):
+- **Atomic verdict handling:** recording a reply or check result and applying its state change (acceptance, revision, owner wait) is one store call and one transaction.
+- **Complete disclosure history:** review attempts record a `reviewed_draft` source for the exact draft and an `input` source for each writer input they receive.
 
 ## Global Constraints
 - **Data and workers:**
@@ -105,7 +109,7 @@ The other schema changes:
 - **`executions`:** `vendor NAME NULL`. NULL means the lineage is unknown.
 - **`attempt_sources(execution_id → executions CASCADE, position, kind, source_execution → executions NULL, source_verification → verifications NULL)`:**
   - PK (`execution_id`, `position`).
-  - `kind` is `input`, `previous_draft` or `corrections`.
+  - `kind` is `input`, `previous_draft`, `corrections` or `reviewed_draft`.
   - CHECK: exactly one of the two sources is set, and `corrections` uses `source_verification`.
 - **`verifications`:**
   - Columns: `verification_id` PK id, `task_id` → tasks CASCADE, `execution_id` → executions UNIQUE, `digest`, `level`, `round` 0..2, `checks` (`passed|failed|skipped`), `review_task` → tasks NULL UNIQUE, `verdict` (`pass|fail|inconclusive` NULL), `reviewer_execution` NULL, `reviewer_vendor` NULL, `criteria_passed`, `criteria_failed`, `criteria_unclear` (NULL or ≥0), `corrections_digest` → content NULL, `decided_at` NULL, `invalidated_at` NULL.
@@ -205,11 +209,11 @@ The other schema changes:
 - Note: the `corrections` reference check needs the `verifications` table from Task 1.
 
 **Produces:**
-- `forge/journal.py`: `class AttemptSource(StrictModel)` with fields `kind: Literal["input", "previous_draft", "corrections"]` and `reference` (a 32-hex id).
+- `forge/journal.py`: `class AttemptSource(StrictModel)` with fields `kind: Literal["input", "previous_draft", "corrections", "reviewed_draft"]` and `reference` (a 32-hex id).
 - `DispatchJournal.begin(task_id, destination_id, decide, *, vendor: str, sources: tuple[AttemptSource, ...] = ())`.
 - `DispatchRequest.sources: tuple[AttemptSource, ...] = ()`. The dispatcher passes `vendor=destination.vendor` and `sources=request.sources`.
 - `SqliteJournal.begin` writes `executions.vendor` and one `attempt_sources` row per source, in the same transaction:
-  - `input` and `previous_draft` references must be finished executions with an artifact.
+  - `input`, `previous_draft` and `reviewed_draft` references must be finished executions with an artifact.
   - `corrections` references must be a verification with a verdict.
   - Anything else raises `StateError` before `decide` is called.
 - `VerificationStore(database, content, clock).contributors(execution_id) -> frozenset[str] | None` is the union of:
@@ -284,9 +288,7 @@ The other schema changes:
     - a dependency on the writer.
 
     It sets the writer to `under_review` and returns the review task id.
-  - `record_reply(review: EndedReview, outcome: Literal["valid", "malformed", "stale", "contributor"], verdict: Verdict | None) -> None`:
-    - always writes `review_replies`;
-    - for `valid`, also fills the verification and saves the corrections as content.
+  - `settle_review(review: EndedReview, outcome: Literal["valid", "malformed", "stale", "contributor"] | None, verdict: Verdict | None, then: Next) -> None` (D-049): one transaction that writes the `review_replies` row (when there is an execution), fills the verification for `valid`, saves the corrections as content, and applies `then`: acceptance, owner wait, or `start_revision(automatic)`.
 - **Changing the writer:**
   - `set_acceptance(task_id, acceptance) -> None`.
   - `fail_checks(draft, then: Literal["revise", "review_failed"]) -> None`: inserts a verification with `checks='failed'`, then either runs `start_revision(that id, "automatic")` or sets `review_failed`, all in one transaction.
@@ -354,6 +356,7 @@ Each draft or review commits on its own, so a fault in one leaves the rest for t
   - `test_late_reply_for_older_version_is_stale_even_with_identical_bytes`.
   - `test_contributor_verdict_is_refused_at_save`.
   - `test_advance_twice_is_a_no_op`: run `advance()` twice and compare a full table dump.
+  - `test_reply_and_its_state_change_commit_together` (D-049): a fault injected after the reply row is written rolls back the whole settle; the next `advance()` settles it once.
   - `test_crash_between_steps_is_recovered`: patch the store to raise after each commit point, reopen, `advance()`, then assert one revision, one review task per version, and the round unchanged by the repeat.
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
@@ -369,7 +372,7 @@ Each draft or review commits on its own, so a fault in one leaves the rest for t
 - **`build_request`:**
   - Work tasks: unchanged items, plus `sources` (one `input` per input draft execution).
   - Work tasks with `revision_sources(...)`: also the previous draft (its artifact label) and the corrections (labelled with the review task's label), plus the matching `previous_draft` and `corrections` sources.
-  - Review tasks: `purpose=Purpose.REVIEW`. Items are `REVIEW_INSTRUCTION` (writer label), the writer's requirements, the criteria document, the exact draft at `reviews_execution` (artifact label), and the input drafts recorded as that execution's `input` sources. There are no sources.
+  - Review tasks: `purpose=Purpose.REVIEW`. Items are `REVIEW_INSTRUCTION` (writer label), the writer's requirements, the criteria document, the exact draft at `reviews_execution` (artifact label), and the input drafts recorded as that execution's `input` sources. Sources (D-050): one `reviewed_draft` for `reviews_execution` and one `input` per input draft sent.
   - The existing item-count and byte limits apply, and `INPUT_TOO_LARGE` stays a waiting reason.
 - **`route(..., excluded_vendors: frozenset[str] | None = frozenset())`:** `None` means no destination; otherwise it drops destinations whose vendor is excluded. The scheduler passes `contributors(facts.reviews_execution)` for review tasks.
 - **`readiness`:** after `DEPENDENCIES`, a work task with any `unverified` dependency returns `DEPENDENCY_UNVERIFIED`. A review task treats its writer dependency as met when that writer is `draft_ready`.
@@ -381,6 +384,7 @@ Each draft or review commits on its own, so a fault in one leaves the rest for t
 
 - [ ] **Step 1: Write the failing tests:**
   - `test_review_request_carries_exact_version_and_writer_inputs`.
+  - `test_review_attempt_records_reviewed_draft_and_input_sources` (D-050).
   - `test_revision_request_carries_previous_draft_and_corrections_with_labels`.
   - `test_review_routing_excludes_writer_vendor`: the writer runs on `fake-cloud` (b), and the review goes to `fake-cloud-2` (c), never to b.
   - `test_review_routing_excludes_upstream_vendor`: the input is written on c and the writer on b. The review must go to local (a), and with local missing from the table it waits `no_destination`.
