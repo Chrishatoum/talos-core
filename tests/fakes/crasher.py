@@ -28,6 +28,62 @@ POINTS = (
 )
 CALLED = "provider-called"
 SCHEDULER_POINTS = ("parent-running", "cancel-requested", "child-waiting-approval")
+REVIEW_POINTS = (
+    "review-running",
+    "revision-running",
+    "verdict-before-commit",
+    "verdict-after-commit",
+)
+FAILING_VERDICT = (
+    b'{"verdict":"fail","criteria":[{"id":"c1","result":"fail"}],"corrections":"fix c1"}'
+)
+
+
+def review_main(base: Path, point: str) -> None:
+    """Write one reviewed draft on b, review it on c with a failing verdict, and exit abruptly
+    at ``point``: in the review call, in the revision call, or around the verdict's commit."""
+    from talos.council.levels import ReviewLevel
+    from talos.memory.verification import VerificationStore
+    from talos.models import Purpose
+    from tests.scheduler_world import REVIEW_TABLE, build_scheduler
+    from tests.scheduling_world import planned, store_plan
+
+    layout = make_layout(base)
+    writes = {"count": 0}
+
+    async def writer(request: ProviderRequest, emit: EventSink) -> object:
+        writes["count"] += 1
+        if point == "revision-running" and writes["count"] == 2:
+            os._exit(CRASHED)
+        return ProviderReply("synthetic draft")
+
+    async def reviewer(request: ProviderRequest, emit: EventSink) -> object:
+        assert request.purpose is Purpose.REVIEW
+        if point == "review-running":
+            os._exit(CRASHED)
+        return ProviderReply(FAILING_VERDICT.decode())
+
+    settling = {"inside": False}
+    original_settle: Any = vars(VerificationStore)["settle_review"]
+    original_commit: Any = vars(Database)["_commit"]
+
+    def settle(self: VerificationStore, *args: Any) -> None:
+        settling["inside"] = True
+        original_settle(self, *args)
+
+    def commit(self: Database, connection: Any) -> None:
+        # The first commit inside settle_review: just before it, or just after it.
+        if point == "verdict-before-commit" and settling["inside"]:
+            os._exit(CRASHED)
+        original_commit(self, connection)
+        if point == "verdict-after-commit" and settling["inside"]:
+            os._exit(CRASHED)
+
+    world = build_scheduler(layout, table=REVIEW_TABLE, cloud=writer, cloud_2=reviewer)
+    store_plan(world.memory, planned("w", level=ReviewLevel.INDEPENDENT))
+    VerificationStore.settle_review = settle  # type: ignore[method-assign,assignment]
+    Database._commit = commit  # type: ignore[method-assign]
+    asyncio.run(world.scheduler.run_until_idle())
 
 
 def scheduler_main(base: Path, point: str) -> None:
@@ -108,6 +164,8 @@ def main(base: Path, point: str) -> None:
 if __name__ == "__main__":
     if sys.argv[2] in SCHEDULER_POINTS:
         scheduler_main(Path(sys.argv[1]), sys.argv[2])
+    elif sys.argv[2] in REVIEW_POINTS:
+        review_main(Path(sys.argv[1]), sys.argv[2])
     elif sys.argv[2] in POINTS:
         main(Path(sys.argv[1]), sys.argv[2])
     else:
