@@ -1,6 +1,8 @@
 """Store a validated plan: the goal, its tasks, dependencies and inputs, in one transaction."""
 
 from talos.atlas.plan import Plan, validate_plan
+from talos.council.checks import encode_checks
+from talos.council.criteria import encode_criteria
 from talos.errors import ConflictError
 from talos.memory.database import Database
 from talos.memory.records import Goal, Records, Task, new_identifier
@@ -32,8 +34,12 @@ class PlanStore:
                 plan.goal_text,
             )
             self._db.execute(
-                "UPDATE goals SET scope = ? WHERE goal_id = ?",
-                (",".join(sorted(plan.scope)), goal.goal_id),
+                "UPDATE goals SET scope = ?, review_default = ? WHERE goal_id = ?",
+                (
+                    ",".join(sorted(plan.scope)),
+                    None if plan.review_default is None else plan.review_default.value,
+                    goal.goal_id,
+                ),
             )
             for key in order:
                 task = tasks[key]
@@ -47,7 +53,21 @@ class PlanStore:
                         depends_on=tuple(ids[d] for d in task.depends_on),
                     ),
                     task.requirements,
-                    task.criteria,
+                    encode_criteria(task.criteria),
+                )
+                checks = None
+                if task.checks is not None:
+                    checks = self._records.save_content(encode_checks(task.checks))
+                self._db.execute(
+                    "UPDATE tasks SET review_level = ?, consequential = ?, checks_digest = ?,"
+                    " criteria_count = ? WHERE task_id = ?",
+                    (
+                        None if task.review_level is None else task.review_level.value,
+                        int(task.consequential),
+                        checks,
+                        len(task.criteria),
+                        ids[key],
+                    ),
                 )
                 for position, source in enumerate(task.inputs):
                     self._db.execute(

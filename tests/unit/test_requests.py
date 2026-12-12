@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from talos.council.criteria import encode_criteria
 from talos.forge.dispatcher import DispatchRequest
 from talos.memory.scheduling import SchedulingStore, WaitReason
 from talos.models import Classification, Purpose
@@ -42,7 +43,10 @@ def test_request_holds_only_stored_text_with_stored_labels(
     assert request.vault_paths == ()
     assert request.instruction.content == b"synthetic requirements b"
     assert request.instruction.label == label(Classification.PUBLIC)
-    assert [i.content for i in request.context] == [b"synthetic criteria b", b"marker-draft-7"]
+    assert [i.content for i in request.context] == [
+        encode_criteria((b"synthetic criterion b",)),
+        b"marker-draft-7",
+    ]
     assert request.context[0].label == label(Classification.PUBLIC)
     assert request.context[1].label == label(Classification.CONFIDENTIAL)
 

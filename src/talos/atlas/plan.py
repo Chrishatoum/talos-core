@@ -9,6 +9,9 @@ from typing import Annotated
 
 from pydantic import Field, StringConstraints
 
+from talos.council.checks import StructureChecks
+from talos.council.criteria import MAX_CRITERIA
+from talos.council.levels import ReviewLevel, effective_level
 from talos.errors import PlanError
 from talos.models import Classification, ContentLabel, Name, StrictModel
 from talos.sentinel.registry import PolicyRegistry
@@ -16,6 +19,8 @@ from talos.sentinel.registry import PolicyRegistry
 MAX_TASKS = 32
 MAX_INPUTS = 30
 """A dispatch holds at most 32 items: the instruction, the criteria and the inputs."""
+MAX_CHECKED_INPUTS = 28
+"""A checked or reviewed task may be revised or reviewed, which adds two items."""
 
 Identifier = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 
@@ -39,7 +44,14 @@ class PlannedTask(StrictModel):
     role: Role
     label: ContentLabel
     requirements: bytes = Field(repr=False, exclude=True)
-    criteria: bytes = Field(repr=False, exclude=True)
+    criteria: Annotated[tuple[bytes, ...], Field(max_length=MAX_CRITERIA)] = Field(
+        default=(), repr=False, exclude=True
+    )
+    """Acceptance criteria, one per item. They get ids ``c1..cN`` when stored (D-046)."""
+    review_level: ReviewLevel | None = None
+    """``None`` inherits the goal's default, then ``none`` (D-043)."""
+    consequential: bool = False
+    checks: StructureChecks | None = Field(default=None, repr=False, exclude=True)
     attempt_budget: Annotated[int, Field(ge=1, le=10)] = 1
     depends_on: tuple[Name, ...] = ()
     inputs: tuple[Name, ...] = ()
@@ -51,6 +63,7 @@ class Plan(StrictModel):
     goal_text: bytes = Field(repr=False, exclude=True)
     scope: Annotated[frozenset[Name], Field(min_length=1)]
     tasks: Annotated[tuple[PlannedTask, ...], Field(min_length=1, max_length=MAX_TASKS)]
+    review_default: ReviewLevel | None = None
 
 
 def _check_label(label: ContentLabel, registry: PolicyRegistry, scope: frozenset[str]) -> None:
@@ -80,7 +93,16 @@ def validate_plan(plan: Plan, registry: PolicyRegistry) -> tuple[str, ...]:
         if not task.requirements:
             raise PlanError("a task has an empty instruction")
         _check_text(task.requirements)
-        _check_text(task.criteria)
+        for criterion in task.criteria:
+            if not criterion:
+                raise PlanError("a task has an empty criterion")
+            _check_text(criterion)
+        level = effective_level(task.review_level, plan.review_default, task.consequential)
+        if level in (ReviewLevel.INDEPENDENT, ReviewLevel.INDEPENDENT_AND_OWNER):
+            if not task.criteria:
+                raise PlanError("a reviewed task needs at least one criterion")
+        if level is not ReviewLevel.NONE and len(task.inputs) > MAX_CHECKED_INPUTS:
+            raise PlanError("a checked or reviewed task takes more than 28 inputs")
         if task.key in tasks:
             raise PlanError("two tasks share a key")
         tasks[task.key] = task

@@ -3,6 +3,8 @@
 from collections.abc import Sequence
 
 from talos.atlas.plan import Plan, PlannedGoal, PlannedTask, Role
+from talos.council.checks import StructureChecks
+from talos.council.levels import ReviewLevel
 from talos.forge.contract import ProviderStatus
 from talos.forge.journal import AttemptOutcome
 from talos.memory.plans import PlanStore
@@ -19,20 +21,35 @@ def planned(
     task_label: ContentLabel | None = None,
     role: Role = Role.WRITER,
     budget: int = 1,
+    criteria: Sequence[str] | None = None,
+    level: ReviewLevel | None = None,
+    checks: StructureChecks | None = None,
+    consequential: bool = False,
 ) -> PlannedTask:
     return PlannedTask(
         key=key,
         role=role,
         label=task_label or label(Classification.PUBLIC),
         requirements=f"synthetic requirements {key}".encode(),
-        criteria=f"synthetic criteria {key}".encode(),
+        criteria=tuple(
+            c.encode()
+            for c in (criteria if criteria is not None else (f"synthetic criterion {key}",))
+        ),
+        review_level=level,
+        checks=checks,
+        consequential=consequential,
         depends_on=deps,
         inputs=tuple(inputs),
         attempt_budget=budget,
     )
 
 
-def store_plan(world: MemoryWorld, *tasks: PlannedTask, priority: int = 1) -> dict[str, str]:
+def store_plan(
+    world: MemoryWorld,
+    *tasks: PlannedTask,
+    priority: int = 1,
+    review_default: ReviewLevel | None = None,
+) -> dict[str, str]:
     plan = Plan(
         goal=PlannedGoal(
             goal_id=new_id(),
@@ -44,6 +61,7 @@ def store_plan(world: MemoryWorld, *tasks: PlannedTask, priority: int = 1) -> di
         goal_text=b"synthetic goal",
         scope=frozenset({"university"}),
         tasks=tasks,
+        review_default=review_default,
     )
     return PlanStore(world.database, world.records).store(plan, REGISTRY)
 

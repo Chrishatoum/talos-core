@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from talos.atlas.plan import Plan, PlannedGoal, PlannedTask, Role
+from talos.council.checks import StructureChecks
+from talos.council.levels import ReviewLevel
 from talos.errors import ConflictError, PlanError, StateError
 from talos.memory.database import Database
 from talos.memory.plans import PlanStore
@@ -27,7 +29,7 @@ def diamond(goal_id: str | None = None) -> Plan:
             role=Role.WRITER,
             label=label(),
             requirements=f"synthetic requirements {key}".encode(),
-            criteria=b"synthetic criteria",
+            criteria=(b"synthetic criteria",),
             depends_on=deps,
             inputs=inputs,
         )
@@ -114,10 +116,79 @@ def test_same_goal_twice_is_refused(world: MemoryWorld) -> None:
 @pytest.mark.parametrize("field", ["requirements", "criteria"])
 def test_malformed_text_stores_nothing(world: MemoryWorld, field: str) -> None:
     plan = diamond()
-    bad = plan.tasks[1].model_copy(update={field: b"" if field == "requirements" else b"\xff"})
+    bad = plan.tasks[1].model_copy(update={field: b"" if field == "requirements" else (b"\xff",)})
     broken = plan.model_copy(update={"tasks": (plan.tasks[0], bad, *plan.tasks[2:])})
     with pytest.raises(PlanError):
         PlanStore(world.database, world.records).store(broken, REGISTRY)
     for table in ("goals", "tasks", "content"):
         assert count(world, table) == 0, table
     assert world.content.digests() == ()
+
+
+def reviewed_plan() -> Plan:
+    return Plan(
+        goal=PlannedGoal(
+            goal_id=new_id(), owner_id="owner", domain="university", priority=1, label=label()
+        ),
+        goal_text=b"synthetic goal",
+        scope=frozenset({"university"}),
+        review_default=ReviewLevel.CHECKS,
+        tasks=(
+            PlannedTask(
+                key="a",
+                role=Role.WRITER,
+                label=label(),
+                requirements=b"synthetic requirements",
+                criteria=(b"MARKER-criterion-one", b"MARKER-criterion-two", b"MARKER-three"),
+                review_level=ReviewLevel.INDEPENDENT,
+                checks=StructureChecks(headings=("# MARKER-heading",)),
+            ),
+            PlannedTask(
+                key="b",
+                role=Role.WRITER,
+                label=label(),
+                requirements=b"synthetic requirements b",
+                criteria=(b"MARKER-b",),
+                consequential=True,
+            ),
+        ),
+    )
+
+
+def test_stored_criteria_have_stable_ids_after_reopen(tmp_path: Path) -> None:
+    import json
+
+    from talos.council.checks import decode_checks
+
+    state = tmp_path / "state"
+    with memory_world(state) as world:
+        ids = PlanStore(world.database, world.records).store(reviewed_plan(), REGISTRY)
+    with memory_world(state) as reopened:
+        _, criteria = reopened.records.task_texts(ids["a"])
+        assert [c["id"] for c in json.loads(criteria)["criteria"]] == ["c1", "c2", "c3"]
+        assert json.loads(criteria)["criteria"][1]["text"] == "MARKER-criterion-two"
+        row = reopened.database.query(
+            "SELECT review_level, consequential, criteria_count, checks_digest, acceptance,"
+            " kind FROM tasks WHERE task_id = ?",
+            (ids["a"],),
+        )[0]
+        assert row[:3] == ("independent", 0, 3)
+        assert row[4:] == ("drafting", "work")
+        spec = decode_checks(reopened.content.read(str(row[3])))
+        assert spec.headings == ("# MARKER-heading",)
+        assert reopened.database.query(
+            "SELECT review_level, consequential, checks_digest FROM tasks WHERE task_id = ?",
+            (ids["b"],),
+        ) == [(None, 1, None)]
+        assert reopened.database.query("SELECT review_default FROM goals") == [("checks",)]
+
+
+def test_review_settings_are_stored_without_text_in_rows(world: MemoryWorld) -> None:
+    PlanStore(world.database, world.records).store(reviewed_plan(), REGISTRY)
+    tables = [
+        str(r[0])
+        for r in world.database.query("SELECT name FROM sqlite_master WHERE type = 'table'")
+    ]
+    for table in tables:
+        for row in world.database.query(f"SELECT * FROM {table}"):  # noqa: S608
+            assert "MARKER" not in repr(row), table

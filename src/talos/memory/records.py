@@ -98,6 +98,10 @@ class Records:
         self._content = content
         self._clock = clock
 
+    def save_content(self, data: bytes) -> str:
+        """Write content and record it. Call inside a transaction."""
+        return self._save_content(data)
+
     def _save_content(self, data: bytes) -> str:
         digest = self._content.write(data)
         self._db.execute(
