@@ -84,6 +84,25 @@ def test_wrong_code_and_wrong_owner_change_nothing(world: MemoryWorld) -> None:
     assert state_of(world, request) == "open"
 
 
+def test_expiry_is_rechecked_inside_the_deciding_transaction(
+    world: MemoryWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = awaiting(world)
+    request = approvals(world).present(ids["w"])
+    original_open = ApprovalStore._open
+
+    def expire_after_open(self: ApprovalStore, request_id: str) -> ReviewRequest:
+        found = original_open(self, request_id)
+        world.clock.advance(hours=24)
+        return found
+
+    monkeypatch.setattr(ApprovalStore, "_open", expire_after_open)
+    with pytest.raises(ConflictError):
+        approvals(world).approve(request.request_id, request.code, OWNER)
+    assert state_of(world, request) == "expired"
+    assert task(world, ids["w"])[1] == "awaiting_owner"
+
+
 def test_expired_request_fails_and_is_marked_expired(world: MemoryWorld) -> None:
     ids = awaiting(world)
     request = approvals(world).present(ids["w"])

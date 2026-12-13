@@ -274,6 +274,13 @@ class GateService:
         self._own_goal(goal_id)
         if confirm != goal_id:
             raise ConflictError("workspace deletion requires the matching goal id")
+        with self._db.transaction():
+            self._db.execute(
+                "INSERT INTO workspace_cleanups (goal_id, requested_at)"
+                " VALUES (?, ?) ON CONFLICT(goal_id) DO UPDATE SET"
+                " requested_at = excluded.requested_at",
+                (goal_id, self._now()),
+            )
         self._space().remove_goal_dir(goal_id)
         with self._db.transaction():
             self._db.execute("DELETE FROM workspace_commits WHERE goal_id = ?", (goal_id,))

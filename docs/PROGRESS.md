@@ -624,6 +624,13 @@ waiting protection, pending workspace cleanup, explicit workspace deletion and g
 The full Phase 6 gate passed at implementation time; live providers and personal data remain
 disabled.
 
+### Independent-review finishing pass
+The independent review found and the implementation now addresses:
+- explicit workspace deletion records its pending cleanup before removal;
+- approval expiry is rechecked inside the deciding transaction;
+- approval and owner-import commits have repeated crash-point tests around both sides of the
+  commit.
+
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and
 personal data stay disabled until OS isolation, filesystem and egress restrictions,

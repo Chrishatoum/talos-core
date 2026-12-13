@@ -245,6 +245,30 @@ def test_workspace_delete_needs_matching_confirmation(world: MemoryWorld) -> Non
     ) == [(0,)]
 
 
+def test_workspace_delete_records_intent_before_removal(
+    world: MemoryWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = drafted(world)
+    goal = goal_of(world, task)
+    service = gate(world)
+    path = service.checkout(task)
+    original = Workspace.remove_goal_dir
+
+    def fail_after_recording(self: Workspace, goal_id: str) -> None:
+        raise WorkspaceError("removal failed")
+
+    monkeypatch.setattr(Workspace, "remove_goal_dir", fail_after_recording)
+    with pytest.raises(WorkspaceError):
+        service.delete_workspace(goal, goal)
+    assert path.exists()
+    assert world.database.query(
+        "SELECT goal_id FROM workspace_cleanups WHERE goal_id=?", (goal,)
+    ) == [(goal,)]
+    monkeypatch.setattr(Workspace, "remove_goal_dir", original)
+    service.delete_workspace(goal, goal)
+    assert not path.parent.exists()
+
+
 def test_workspace_delete_refuses_paths_outside_the_root(world: MemoryWorld) -> None:
     task = drafted(world)
     goal = goal_of(world, task)

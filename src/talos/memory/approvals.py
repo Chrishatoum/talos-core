@@ -110,26 +110,38 @@ class ApprovalStore:
         self, request_id: str, code: str, owner_id: str, *, override_review: bool = False
     ) -> None:
         request = self._open(request_id)
+        expired = False
         with self._db.transaction():
             acceptance = self._check(request, code, owner_id)
-            overridden = acceptance in _OVERRIDDEN
-            if overridden and not override_review:
-                raise ConflictError(
-                    f"the review ended {acceptance}: approving needs --override-review"
+            if acceptance == "expired":
+                expired = True
+            else:
+                overridden = acceptance in _OVERRIDDEN
+                if overridden and not override_review:
+                    raise ConflictError(
+                        f"the review ended {acceptance}: approving needs --override-review"
+                    )
+                if override_review and not overridden:
+                    raise ConflictError("there is no review outcome to override")
+                self._decide(request, "approved", owner_id, acceptance if overridden else None)
+                self._db.execute(
+                    "UPDATE tasks SET acceptance = 'accepted' WHERE task_id = ?", (request.task_id,)
                 )
-            if override_review and not overridden:
-                raise ConflictError("there is no review outcome to override")
-            self._decide(request, "approved", owner_id, acceptance if overridden else None)
-            self._db.execute(
-                "UPDATE tasks SET acceptance = 'accepted' WHERE task_id = ?", (request.task_id,)
-            )
+        if expired:
+            raise ConflictError("the review request expired: show the draft again")
 
     def reject(self, request_id: str, code: str, owner_id: str) -> None:
         """A recorded decision, not an end state: the task keeps waiting for the owner."""
         request = self._open(request_id)
+        expired = False
         with self._db.transaction():
-            self._check(request, code, owner_id)
-            self._decide(request, "rejected", owner_id, None)
+            acceptance = self._check(request, code, owner_id)
+            if acceptance == "expired":
+                expired = True
+            else:
+                self._decide(request, "rejected", owner_id, None)
+        if expired:
+            raise ConflictError("the review request expired: show the draft again")
 
     def owner_decision(self, task_id: str) -> Literal["approved", "rejected"] | None:
         """The owner's decision on the task's current version, if any. An approval of that
@@ -231,6 +243,13 @@ class ApprovalStore:
         )
         if state[0][0] != "open":
             raise ConflictError("the review request is no longer open")
+        expires = self._db.query(
+            "SELECT expires_at FROM review_requests WHERE request_id = ?",
+            (request.request_id,),
+        )
+        if not expires or self._clock() >= parse_time(str(expires[0][0])):
+            self._close(request.request_id, "expired")
+            return "expired"
         if not _code_matches(request.digest, code):
             raise ConflictError("the confirmation code does not match")
         owner = self._db.query(
