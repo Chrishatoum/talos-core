@@ -1,1 +1,1 @@
-"""Talos Command: user interfaces. Not implemented (Phase 7)."""
+"""Talos Command: Telegram and future user interfaces."""

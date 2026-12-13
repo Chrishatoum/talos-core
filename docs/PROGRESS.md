@@ -614,9 +614,9 @@ The minors above; Ubuntu untested; `independent_and_owner` cannot finish before 
 (dependents wait); code tests wait for the isolation gate (D-042).
 
 ## Phase 6: Owner approval and the draft workspace
-**Status: design and plan approved by the owner on 2026-12-13 (D-051 to D-058, refinements
-F1 to F5). Implementation complete on `phase-6` and fake-worker branches, awaiting owner
-sign-off.**
+**Status: signed off by the owner on 2026-12-13 (commit implementation
+`b39cfa4`). Implementation complete on `quota-routing`; no merge or live-provider
+enablement.**
 `docs/design/phase-6-gate.md`, `docs/design/phase-6-plan.md`.
 Tasks 1–9 provide durable review/disclosure requests, owner-authored versions, terminal-safe
 draft display, private Git checkpoints and exact disclosure grants. Tasks 10–11 add owner
@@ -630,6 +630,11 @@ The independent review found and the implementation now addresses:
 - approval expiry is rechecked inside the deciding transaction;
 - approval and owner-import commits have repeated crash-point tests around both sides of the
   commit.
+
+## Phase 7: Telegram PoC
+**Status: design approved on 2026-12-13. Synthetic implementation in progress on `phase-7`.
+`python-telegram-bot==22.8` is locked for the transport layer. No bot token, live polling,
+real provider or personal data is enabled.**
 
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and

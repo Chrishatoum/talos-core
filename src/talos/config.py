@@ -38,8 +38,19 @@ def _to_names(value: object) -> object:
     return frozenset(value)
 
 
+def _to_int_tuple(value: object) -> object:
+    if not isinstance(value, list | tuple):
+        return value
+    if not all(
+        isinstance(entry, int) and not isinstance(entry, bool) and entry != 0 for entry in value
+    ):
+        raise ValueError("every Telegram id must be a non-zero integer")
+    return tuple(value)
+
+
 ConfigPath = Annotated[Path, BeforeValidator(_to_path)]
 NameSet = Annotated[frozenset[Name], BeforeValidator(_to_names)]
+TelegramIdSet = Annotated[tuple[int, ...], BeforeValidator(_to_int_tuple)]
 
 
 class StorageConfig(StrictModel):
@@ -47,6 +58,11 @@ class StorageConfig(StrictModel):
     vault: ConfigPath
     state: ConfigPath
     config: ConfigPath
+
+
+class TelegramConfig(StrictModel):
+    allowed_user_ids: TelegramIdSet = ()
+    allowed_chat_ids: TelegramIdSet = ()
 
 
 class Config(StrictModel):
@@ -58,6 +74,7 @@ class Config(StrictModel):
         default=None,
         description="The owner who decides drafts and disclosures. Gate commands need it.",
     )
+    telegram: TelegramConfig | None = None
 
 
 @dataclass(frozen=True)

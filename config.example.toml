@@ -14,3 +14,8 @@ code = "~/talos-core"
 vault = "~/talos-vault"
 state = "~/.local/share/talos"
 config = "~/.config/talos"
+
+# Optional: live polling is disabled by default.
+# [telegram]
+# allowed_user_ids = [123456789]
+# allowed_chat_ids = [123456789]
