@@ -492,19 +492,26 @@ class VerificationStore:
             self._start_revision(verification_id, started_by)
 
     def owner_revision(self, task_id: str) -> None:
-        """The owner sends a draft that failed review, or got an inconclusive verdict, back to
-        its writer once more. Recorded as the owner's decision, never as automatic."""
+        """The owner sends a draft that failed review, got an inconclusive verdict, or that
+        the owner rejected, back to its writer once more. Recorded as the owner's decision,
+        never as automatic."""
         with self._db.transaction():
             rows = self._db.query(
                 "SELECT v.verification_id FROM tasks t JOIN verifications v"
                 " ON v.task_id = t.task_id AND v.invalidated_at IS NULL"
                 " WHERE t.task_id = ? AND t.kind = 'work' AND t.state = 'draft_ready'"
-                " AND t.acceptance IN ('review_failed', 'review_inconclusive')"
+                " AND (t.acceptance IN ('review_failed', 'review_inconclusive')"
+                "  OR (t.acceptance IN"
+                "   ('awaiting_owner', 'review_failed', 'review_inconclusive', 'review_incomplete')"
+                "  AND EXISTS (SELECT 1 FROM review_requests q"
+                "   WHERE q.execution_id = v.execution_id AND q.state = 'rejected')))"
                 " ORDER BY v.created_at DESC LIMIT 1",
                 (task_id,),
             )
             if not rows:
-                raise ConflictError("only a draft that failed review can be revised")
+                raise ConflictError(
+                    "only a draft that failed review, or that you rejected, can be revised"
+                )
             budget = self._db.query(
                 "SELECT attempt_budget FROM tasks WHERE task_id = ?", (task_id,)
             )[0][0]

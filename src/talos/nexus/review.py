@@ -95,11 +95,15 @@ class ReviewStep:
 
 def retry_task(scheduling: SchedulingStore, verification: VerificationStore, task_id: str) -> None:
     """The owner's ``retry``, wherever a task waits for the owner:
-    a writer whose review failed or was inconclusive gets one owner revision; a review whose
+    a writer whose review failed or was inconclusive, or whose draft the owner rejected, gets
+    one owner revision; a review whose
     reply was unusable runs again; anything else is the Phase 4 retry. No writer round is
     spent by any of them."""
     facts = scheduling.facts(task_id)
-    if facts.kind == "work" and facts.acceptance in ("review_failed", "review_inconclusive"):
+    if facts.kind == "work" and (
+        facts.acceptance in ("review_failed", "review_inconclusive")
+        or facts.owner_decision == "rejected"
+    ):
         verification.owner_revision(task_id)
     elif facts.kind == "review" and verification.can_rerun_review(task_id):
         scheduling.retry(task_id, finished_review=True)
