@@ -20,6 +20,7 @@ from talos.memory.recovery import Memory, damaged_content, open_memory
 from talos.memory.retention import purge
 from talos.memory.scheduling import SchedulingStore
 from talos.memory.verification import VerificationStore
+from talos.models import Classification
 from talos.nexus.review import retry_task
 from talos.nexus.status import task_status
 from talos.sentinel.authorizer import utc_now
@@ -109,6 +110,14 @@ def _gate_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]
     checkout = actions.add_parser("checkout", help="write the current version to your folder")
     checkout.add_argument("target", help="task id")
     checkout.add_argument("--discard-edits", action="store_true", help="replace a file you changed")
+    imported = actions.add_parser("import", help="record your edited file as a new version")
+    imported.add_argument("target", help="task id")
+    imported.add_argument(
+        "--classification",
+        type=Classification,
+        choices=[c for c in Classification if c is not Classification.SECRET],
+        help="raise the label's classification (never lower it)",
+    )
     approve = actions.add_parser("approve", help="approve the presented version")
     reject = actions.add_parser("reject", help="reject the presented version")
     for decision in (approve, reject):
@@ -132,7 +141,7 @@ def _gate_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]
         entry = space_actions.add_parser(name, help=text)
         entry.add_argument("target", help="goal id")
         goal_entries.append(entry)
-    for entry in (show, diff, checkout, approve, reject, inbox, *goal_entries):
+    for entry in (show, diff, checkout, imported, approve, reject, inbox, *goal_entries):
         entry.add_argument("--config", dest="path", help="config file (default: $TALOS_CONFIG)")
 
 
@@ -176,6 +185,14 @@ def _gate(installation: Installation, args: argparse.Namespace) -> int:
             print(f"wrote {args.output}")
         elif args.action == "show":
             print(gate.show(args.target, args.version))
+        elif args.action == "import":
+            execution = gate.import_draft(args.target, args.classification)
+            print(f"imported {args.target} as your version {execution}; nothing is approved")
+            goal = memory.database.query(
+                "SELECT goal_id FROM tasks WHERE task_id = ?", (args.target,)
+            )[0][0]
+            if gate.pending_checkpoints(str(goal)):
+                print("checkpoint pending: run workspace sync")
         elif args.action == "checkout":
             print(f"wrote {gate.checkout(args.target, discard_edits=args.discard_edits)}")
         elif args.action == "diff":

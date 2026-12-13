@@ -19,8 +19,8 @@ from talos.gate.requests import (
 )
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
-from talos.memory.records import new_identifier, parse_time, timestamp
-from talos.models import StrictModel
+from talos.memory.records import label_columns, new_identifier, parse_time, timestamp
+from talos.models import ContentLabel, StrictModel
 from talos.sentinel.authorizer import Clock
 
 RequestState = Literal["open", "approved", "rejected", "expired", "superseded"]
@@ -132,6 +132,60 @@ class ApprovalStore:
         if "approved" in states:
             return "approved"
         return "rejected" if states else None
+
+    def record_owner_version(
+        self, task_id: str, base_execution: str, data: bytes, label: ContentLabel
+    ) -> str:
+        """Record ``data`` as the owner's version of a finished draft, edited from
+        ``base_execution``, which must still be current (D-052). Earlier verification and open
+        requests never carry over. Joins the caller's transaction."""
+        digest = self._content.write(data)
+        now = timestamp(self._clock)
+        level, domains, categories = label_columns(label)
+        execution_id = new_identifier()
+        with self._db.transaction():
+            current = self._current(task_id)
+            if current is None or current[0] != base_execution:
+                raise ConflictError("the draft changed since you checked it out")
+            attempt = int(
+                str(
+                    self._db.query(
+                        "SELECT max(attempt) FROM executions WHERE task_id = ?", (task_id,)
+                    )[0][0]
+                )
+            )
+            self._db.execute(
+                "INSERT INTO content (digest, size) VALUES (?, ?)"
+                " ON CONFLICT (digest) DO UPDATE SET removed_at = NULL",
+                (digest, len(data)),
+            )
+            self._db.execute(
+                "INSERT INTO executions (execution_id, task_id, attempt, destination_id,"
+                " decision_id, state, status, dropped_events, started_at, ended_at, vendor,"
+                " origin) VALUES (?, ?, ?, 'owner', NULL, 'finished', 'success', 0, ?, ?,"
+                " 'owner', 'owner')",
+                (execution_id, task_id, attempt + 1, now, now),
+            )
+            self._db.execute(
+                "INSERT INTO artifacts (execution_id, digest, classification, domains,"
+                " categories, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (execution_id, digest, level, domains, categories, now),
+            )
+            self._db.execute(
+                "INSERT INTO attempt_sources (execution_id, position, kind, source_execution)"
+                " VALUES (?, 0, 'previous_draft', ?)",
+                (execution_id, base_execution),
+            )
+            self._db.execute(
+                "UPDATE verifications SET invalidated_at = ? WHERE task_id = ?"
+                " AND invalidated_at IS NULL",
+                (now, task_id),
+            )
+            supersede_requests(self._db, task_id, now)
+            self._db.execute(
+                "UPDATE tasks SET acceptance = 'drafting' WHERE task_id = ?", (task_id,)
+            )
+        return execution_id
 
     # -- helpers --------------------------------------------------------------------------
 

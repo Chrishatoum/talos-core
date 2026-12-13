@@ -5,13 +5,14 @@ configured owner of a goal sees or decides its drafts, and the inbox carries ids
 times, never draft text.
 """
 
+import contextlib
 import hashlib
 import os
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from talos.council.checks import decode_checks
+from talos.council.checks import MAX_DRAFT_BYTES, decode_checks
 from talos.errors import ConflictError, StateError, WorkspaceError
 from talos.gate.display import sanitize, version_diff
 from talos.gate.requests import OVERRIDDEN, WAITING_FOR_OWNER
@@ -20,7 +21,7 @@ from talos.memory.approvals import ApprovalStore
 from talos.memory.records import label_from, parse_time, timestamp
 from talos.memory.recovery import Memory
 from talos.memory.scheduling import SchedulingStore
-from talos.models import StrictModel
+from talos.models import Classification, ContentLabel, StrictModel
 from talos.nexus.status import task_status
 from talos.sentinel.authorizer import Clock
 
@@ -172,6 +173,70 @@ class GateService:
             )
         return path
 
+    def import_draft(self, task_id: str, classification: Classification | None = None) -> str:
+        """Record the edited file as a new version written by the owner. It approves nothing
+        and never carries earlier verification or approval over (R2, R6). The file is read
+        once; the recorded bytes are what any checkpoint commits (F4)."""
+        space = self._space()
+        versions = self._versions(task_id)
+        current = versions[-1]
+        goal_id = self._goal_of(task_id)
+        base = self._db.query(
+            "SELECT execution_id, digest FROM workspace_checkouts WHERE task_id = ?", (task_id,)
+        )
+        if not base:
+            raise ConflictError("check the draft out before importing it")
+        if str(base[0][0]) != current.execution_id:
+            raise ConflictError("the draft changed since you checked it out")
+        data = space.read(space.draft_path(goal_id, task_id, self._is_json(task_id)))
+        if data is None:
+            raise ConflictError("the draft file is missing")
+        if not data or len(data) > MAX_DRAFT_BYTES:
+            raise ConflictError("an edit must hold between 1 byte and 1 MiB")
+        digest = hashlib.sha256(data).hexdigest()
+        if digest == str(base[0][1]):
+            raise ConflictError("the file has no changes to import")
+        label = self._raised(current.execution_id, classification)
+        with self._db.transaction():
+            self._require_editable(task_id)
+            execution = self._approvals.record_owner_version(
+                task_id, current.execution_id, data, label
+            )
+            for (review,) in self._db.query(
+                "SELECT r.task_id FROM tasks r JOIN executions e"
+                " ON e.execution_id = r.reviews_execution"
+                " WHERE r.kind = 'review' AND e.task_id = ? AND r.state IN ('pending', 'running')",
+                (task_id,),
+            ):
+                self._scheduling.request_cancel(str(review))
+            self._db.execute(
+                "UPDATE workspace_checkouts SET execution_id = ?, digest = ?, written_digest = ?,"
+                " checked_out_at = ? WHERE task_id = ?",
+                (execution, digest, digest, self._now(), task_id),
+            )
+        if self._authorized(goal_id):
+            # On failure the version stays a pending checkpoint; workspace sync retries it.
+            with contextlib.suppress(WorkspaceError):
+                self.sync(goal_id)
+        return execution
+
+    def pending_checkpoints(self, goal_id: str) -> int:
+        """Versions of an authorized goal that have no checkpoint yet."""
+        if not self._authorized(goal_id):
+            return 0
+        return int(
+            str(
+                self._db.query(
+                    "SELECT count(*) FROM executions e JOIN tasks t ON t.task_id = e.task_id"
+                    " JOIN artifacts a ON a.execution_id = e.execution_id"
+                    " WHERE t.goal_id = ? AND t.kind = 'work' AND e.status = 'success'"
+                    " AND NOT EXISTS (SELECT 1 FROM workspace_commits c"
+                    "  WHERE c.execution_id = e.execution_id)",
+                    (goal_id,),
+                )[0][0]
+            )
+        )
+
     def authorize(self, goal_id: str) -> None:
         """Turn on Git checkpoints for one goal: its directory becomes a private repository."""
         self._own_goal(goal_id)
@@ -299,6 +364,42 @@ class GateService:
                 " changed_by = excluded.changed_by",
                 (goal_id, 1 if on else 0, self._now(), self._owner),
             )
+
+    def _require_editable(self, task_id: str) -> None:
+        """A finished work draft that no downstream work task has started from. Review tasks
+        are not downstream work: a finished or running review never blocks an edit (F1)."""
+        state = self._db.query(
+            "SELECT state FROM tasks WHERE task_id = ? AND kind = 'work'", (task_id,)
+        )
+        if not state or state[0][0] != "draft_ready":
+            raise ConflictError("only a finished draft can be edited; a revision may be running")
+        started = self._db.query(
+            "SELECT 1 FROM tasks t WHERE t.kind = 'work' AND t.task_id IN ("
+            " SELECT task_id FROM dependencies WHERE depends_on = ?"
+            " UNION SELECT task_id FROM task_inputs WHERE depends_on = ?)"
+            " AND EXISTS (SELECT 1 FROM executions e WHERE e.task_id = t.task_id)",
+            (task_id, task_id),
+        )
+        if started:
+            raise ConflictError(
+                "a downstream task has started from this draft: its version is kept as it is"
+            )
+
+    def _raised(self, execution_id: str, classification: Classification | None) -> ContentLabel:
+        """The base version's label, with a classification that may rise but never fall."""
+        row = self._db.query(
+            "SELECT classification, domains, categories FROM artifacts WHERE execution_id = ?",
+            (execution_id,),
+        )[0]
+        label = label_from(*row)
+        if classification is None:
+            return label
+        order = list(Classification)
+        if label.classification is not None and order.index(classification) < order.index(
+            label.classification
+        ):
+            raise ConflictError("an edit's classification may rise, never fall")
+        return label.model_copy(update={"classification": classification})
 
     def _is_json(self, task_id: str) -> bool:
         rows = self._db.query("SELECT checks_digest FROM tasks WHERE task_id = ?", (task_id,))
