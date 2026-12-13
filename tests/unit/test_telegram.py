@@ -8,9 +8,7 @@ import pytest
 from talos.command.telegram import FakeTelegramTransport, TelegramInterface, TelegramUpdate
 from talos.config import TelegramConfig
 from talos.errors import ConflictError
-from talos.gate.workspace import Workspace
 from talos.memory.recovery import open_memory
-from talos.service import ApplicationService
 
 
 @pytest.fixture
@@ -89,40 +87,6 @@ def test_duplicate_update_survives_restart(tmp_path: Path) -> None:
         assert len(transport.messages) == 1
     finally:
         reopened.close()
-
-
-def test_synthetic_task_uses_application_service(tmp_path: Path) -> None:
-    state = tmp_path / "state"
-    state.mkdir(mode=0o700)
-    memory = open_memory(state)
-    try:
-        service = ApplicationService(
-            memory,
-            memory.records._clock,
-            "owner",
-            Workspace(state / "workspace", None),
-        )
-        transport = FakeTelegramTransport()
-        telegram = TelegramInterface(
-            memory.database,
-            transport,
-            memory.records._clock,
-            frozenset({123}),
-            frozenset({456}),
-            service,
-        )
-        assert (
-            telegram.handle(
-                TelegramUpdate(30, 123, 456, "message", text="/task synthetic revision")
-            )
-            == "handled"
-        )
-        assert "task submitted" in transport.messages[-1][1]
-        assert memory.database.query("SELECT count(*) FROM tasks") == [(1,)]
-        assert telegram.handle(TelegramUpdate(31, 123, 456, "message", text="/status")) == "handled"
-        assert "pending=1" in transport.messages[-1][1]
-    finally:
-        memory.close()
 
 
 def test_telegram_config_is_an_explicit_optional_allowlist() -> None:

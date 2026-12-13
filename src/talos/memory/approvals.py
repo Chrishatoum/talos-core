@@ -143,6 +143,31 @@ class ApprovalStore:
         if expired:
             raise ConflictError("the review request expired: show the draft again")
 
+    def confirm_presented(self, request_id: str) -> None:
+        """Record that the presentation of an open, unexpired request was written out in
+        full (D-065). Only then may a remote interface decide it."""
+        with self._db.transaction():
+            rows = self._db.query(
+                "SELECT state, expires_at FROM review_requests WHERE request_id = ?",
+                (request_id,),
+            )
+            if not rows or rows[0][0] != "open":
+                raise ConflictError("the review request is not open")
+            if self._clock() >= parse_time(str(rows[0][1])):
+                raise ConflictError("the review request expired: show the draft again")
+            self._db.execute(
+                "UPDATE review_requests SET presented_locally_at = ?"
+                " WHERE request_id = ? AND presented_locally_at IS NULL",
+                (timestamp(self._clock), request_id),
+            )
+
+    def presented_locally(self, request_id: str) -> bool:
+        rows = self._db.query(
+            "SELECT presented_locally_at FROM review_requests WHERE request_id = ?",
+            (request_id,),
+        )
+        return bool(rows) and rows[0][0] is not None
+
     def owner_decision(self, task_id: str) -> Literal["approved", "rejected"] | None:
         """The owner's decision on the task's current version, if any. An approval of that
         version outranks an earlier rejection of it; no clock is consulted."""

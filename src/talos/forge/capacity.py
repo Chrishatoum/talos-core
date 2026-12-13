@@ -82,6 +82,10 @@ class CapacityLimiter:
             or self._live.total() + pending_total + len(self._held) >= self._total
         )
 
+    def in_use(self, destination_id: str) -> int:
+        """Live slots at the destination (held runs are reported by ``is_held``)."""
+        return self._live[destination_id]
+
     def hold(self, destination_id: str, run_id: str) -> None:
         """Cleanup of a run is unconfirmed: disable the destination and keep a slot."""
         self._held[run_id] = destination_id

@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import math
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from enum import StrEnum
 
@@ -90,7 +91,19 @@ class Scheduler:
         """Launched attempts that have not yet reserved their slot, per destination."""
         self._fault: BaseException | None = None
         self._stopping = False
+        self._paused: Callable[[], bool] = lambda: False
         capacity.on_release = lambda destination: self.wake(Wake.CAPACITY)
+
+    def set_pause_source(self, paused: Callable[[], bool]) -> None:
+        """While ``paused()`` is true nothing new launches; in-flight attempts finish."""
+        self._paused = paused
+
+    def wake_owner(self) -> None:
+        self.wake(Wake.OWNER)
+
+    def stop_workers(self, task_ids: tuple[str, ...]) -> None:
+        """Stop the workers of tasks whose cancellation is already recorded."""
+        self._stop_workers(task_ids)
 
     # -- wake-ups and running -------------------------------------------------------------
 
@@ -223,6 +236,8 @@ class Scheduler:
                 continue
             kept = facts.wait_destination if reason is WaitReason.AWAITING_APPROVAL else None
             self._wait(facts.task_id, reason, kept)
+        if self._paused():
+            return
         ready.sort(key=lambda f: (-effective_priority(f, now), f.ready_since or now, f.task_id))
         states = self._store.destination_states()
         for facts in ready:
