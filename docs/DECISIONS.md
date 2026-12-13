@@ -193,3 +193,18 @@ The owner approved the Phase 5 plan and kept the corrections reviewer as a contr
 | I-060 | A writer whose review task waits on the owner reads "Under review: <reason>" (`awaiting_approval`, `policy_blocked`, `input_too_large`, `content_damaged`). | The owner must see that the review needs them. |
 | I-061 | Owner fix: the latest revision of a task is the one that revised its highest attempt number, never the latest timestamp. | Attempts only grow, so a clock adjustment cannot select an older draft or older corrections. |
 | I-062 | Owner fix: a stored check specification that cannot be decoded ends only its own task as `review_incomplete`, like a damaged draft (I-051); the scheduler continues. | One damaged specification must never stop the whole scheduler. |
+
+## Owner-approved, 2026-12-13 (Phase 6 design and plan)
+
+The owner chose a local drafts folder with Git checkpoints, approved the design and all 11 plan tasks, and required five refinements (F1 to F5 in `docs/design/phase-6-gate.md`).
+
+| ID | Decision | Rationale |
+|---|---|---|
+| D-051 | Owner approval of a draft is bound to a request opened when the exact version is presented: it expires after 24 hours, needs a confirmation code from the version digest, is decided once, and is superseded by any newer version, cancellation or abandonment. Approval sets the draft accepted, so waiting dependents start on the next scheduler cycle. Draft approval and disclosure approval share nothing. | Approve exactly what was seen; stale, expired and replayed approvals fail. |
+| D-052 | An owner edit is imported explicitly as a new version of origin `owner`. It goes through the task's normal review level with separate disclosure authorization, always ends waiting for the owner, never starts an automatic revision, and keeps no earlier verification or approval. | An edit is a new draft, not an approval. |
+| D-053 | Editing is refused once a downstream work task has started an attempt, preserving the version it relied on. Review tasks are not downstream work and never block an edit (F1). | A dependent's input must not change under it. |
+| D-054 | Rejection is a recorded, reversible decision: the task keeps waiting, and approving a rejected version needs a fresh presentation and request. | The owner can reconsider. |
+| D-055 | Approving a draft whose review failed, was inconclusive or incomplete needs an explicit `--override-review`; the reason is shown and recorded permanently, and the draft is never described as verified (F2). | An override must be deliberate and visible. |
+| D-056 | The draft workspace is a private folder per goal under the state root, a Git repository only where the owner authorizes checkpoints, never with a remote. The system `git` executable runs with a fixed argument list, an isolated environment, hooks disabled, and refusal of remotes, includes, filters and attribute files. Checkpoints commit the exact bytes in the content store through Git plumbing; a failed checkpoint is retried without creating a version (F4). | Editor and history access without trusting the working file or the repository configuration. |
+| D-057 | Disclosure approval issues exactly the grants presented. Requests last 24 hours; grants default to 24 hours and last at most 30 days; approval fails once the proposed grants' expiry has passed (F5). | Show exactly what would be disclosed, to whom, for what purpose and until when. |
+| D-058 | A goal waiting for the owner is never purged. Purging or deleting a goal's workspace removes its directory and Git history; the pending removal is recorded in the same transaction and retried on every start, so a crash never leaves a forgotten repository (F3). | Retention must cover historical copies. |

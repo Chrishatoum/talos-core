@@ -613,6 +613,11 @@ isolation gate.
 The minors above; Ubuntu untested; `independent_and_owner` cannot finish before Phase 6
 (dependents wait); code tests wait for the isolation gate (D-042).
 
+## Phase 6: Owner approval and the draft workspace
+**Status: design and plan approved by the owner on 2026-12-13 (D-051 to D-058, refinements
+F1 to F5). Implementation in progress on `phase-6`, fake workers only.**
+`docs/design/phase-6-gate.md`, `docs/design/phase-6-plan.md`.
+
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and
 personal data stay disabled until OS isolation, filesystem and egress restrictions,
