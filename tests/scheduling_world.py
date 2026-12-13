@@ -99,3 +99,57 @@ def start_attempt(world: MemoryWorld, task_id: str) -> str:
     started = world.journal.begin(task_id, "fake-local", lambda: decision)
     assert started.execution_id is not None
     return started.execution_id
+
+
+def owner_version(world: MemoryWorld, task_id: str, data: bytes) -> str:
+    """Record ``data`` as an owner version of ``task_id``, edited from its current version.
+
+    A stand-in for the real import (Phase 6, Task 8): content, an owner attempt with the next
+    attempt number, its artifact (the base version's label) and a ``previous_draft`` source;
+    earlier verifications invalidated and the task back to ``drafting``.
+    """
+    db = world.database
+    base = db.query(
+        "SELECT e.execution_id, e.attempt, a.classification, a.domains, a.categories"
+        " FROM executions e JOIN artifacts a ON a.execution_id = e.execution_id"
+        " WHERE e.task_id = ? AND e.status = 'success' ORDER BY e.attempt DESC LIMIT 1",
+        (task_id,),
+    )[0]
+    attempt = (
+        int(
+            str(db.query("SELECT max(attempt) FROM executions WHERE task_id = ?", (task_id,))[0][0])
+        )
+        + 1
+    )
+    execution_id = new_id()
+    digest = world.content.write(data)
+    now = world.clock().isoformat()
+    with db.transaction():
+        db.execute(
+            "INSERT INTO content (digest, size) VALUES (?, ?)"
+            " ON CONFLICT (digest) DO UPDATE SET removed_at = NULL",
+            (digest, len(data)),
+        )
+        db.execute(
+            "INSERT INTO executions (execution_id, task_id, attempt, destination_id,"
+            " decision_id, state, status, dropped_events, started_at, ended_at, vendor, origin)"
+            " VALUES (?, ?, ?, 'owner', NULL, 'finished', 'success', 0, ?, ?, 'owner', 'owner')",
+            (execution_id, task_id, attempt, now, now),
+        )
+        db.execute(
+            "INSERT INTO artifacts (execution_id, digest, classification, domains, categories,"
+            " created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (execution_id, digest, base[2], base[3], base[4], now),
+        )
+        db.execute(
+            "INSERT INTO attempt_sources (execution_id, position, kind, source_execution)"
+            " VALUES (?, 0, 'previous_draft', ?)",
+            (execution_id, base[0]),
+        )
+        db.execute(
+            "UPDATE verifications SET invalidated_at = ? WHERE task_id = ?"
+            " AND invalidated_at IS NULL",
+            (now, task_id),
+        )
+        db.execute("UPDATE tasks SET acceptance = 'drafting' WHERE task_id = ?", (task_id,))
+    return execution_id

@@ -228,7 +228,8 @@ class SchedulingStore:
 
     def last_destination(self, task_id: str) -> str | None:
         rows = self._db.query(
-            "SELECT destination_id FROM executions WHERE task_id = ? ORDER BY attempt DESC LIMIT 1",
+            "SELECT destination_id FROM executions WHERE task_id = ? AND decision_id IS NOT NULL"
+            " ORDER BY attempt DESC LIMIT 1",
             (task_id,),
         )
         return str(rows[0][0]) if rows else None

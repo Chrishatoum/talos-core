@@ -91,7 +91,8 @@ class SqliteJournal:
     def _require_dispatchable(self, task_id: str) -> None:
         rows = self._db.query(
             "SELECT t.state, t.attempt_budget, t.requirements_digest, t.criteria_digest,"
-            " g.text_digest, (SELECT count(*) FROM executions e WHERE e.task_id = t.task_id)"
+            " g.text_digest, (SELECT count(*) FROM executions e WHERE e.task_id = t.task_id"
+            "  AND e.decision_id IS NOT NULL)"
             " FROM tasks t JOIN goals g ON g.goal_id = t.goal_id WHERE t.task_id = ?",
             (task_id,),
         )

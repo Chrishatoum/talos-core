@@ -24,13 +24,23 @@ class Next(StrEnum):
     REVIEW_INCOMPLETE = "review_incomplete"
 
 
+def _owner(step: Next) -> Next:
+    return {Next.REVISE: Next.REVIEW_FAILED, Next.ACCEPT: Next.AWAIT_OWNER}.get(step, step)
+
+
 def _revise_or_fail(round_: int, budget: int) -> Next:
     if round_ < MAX_ROUNDS and budget < MAX_BUDGET:
         return Next.REVISE
     return Next.REVIEW_FAILED
 
 
-def after_checks(level: ReviewLevel, passed: bool, round_: int, budget: int) -> Next:
+def after_checks(
+    level: ReviewLevel, passed: bool, round_: int, budget: int, *, owner_version: bool = False
+) -> Next:
+    """An owner version (D-052) is never revised automatically and never accepted without the
+    owner: a failure waits for the owner, and what would be accepted waits for approval."""
+    if owner_version:
+        return _owner(after_checks(level, passed, round_, budget))
     if level is ReviewLevel.NONE:
         return Next.ACCEPT
     if not passed:
@@ -40,7 +50,16 @@ def after_checks(level: ReviewLevel, passed: bool, round_: int, budget: int) -> 
     return Next.REVIEW
 
 
-def after_reply(level: ReviewLevel, outcome: Outcome | None, round_: int, budget: int) -> Next:
+def after_reply(
+    level: ReviewLevel,
+    outcome: Outcome | None,
+    round_: int,
+    budget: int,
+    *,
+    owner_version: bool = False,
+) -> Next:
+    if owner_version:
+        return _owner(after_reply(level, outcome, round_, budget))
     if outcome is None or outcome is Outcome.MALFORMED:
         return Next.REVIEW_INCOMPLETE
     if outcome is Outcome.INCONCLUSIVE:

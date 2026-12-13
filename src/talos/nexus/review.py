@@ -30,8 +30,12 @@ class ReviewStep:
 
     def _verify(self, draft: Draft) -> None:
         store = self._verification
+        owner = draft.origin == "owner"
         if draft.level is ReviewLevel.NONE:
-            store.accept(draft, "skipped")
+            if owner:
+                store.await_owner(draft, "skipped")  # an edit is never approved by being made
+            else:
+                store.accept(draft, "skipped")
             return
         content = store.content
         if not content.intact(draft.digest) or (
@@ -49,9 +53,11 @@ class ReviewStep:
             store.damaged(draft.task_id)  # an unreadable specification stops only this task
             return
         passed = run_checks(spec, content.read(draft.digest))
-        step = after_checks(draft.level, passed, draft.round, draft.budget)
+        step = after_checks(draft.level, passed, draft.round, draft.budget, owner_version=owner)
         if step is Next.ACCEPT:
             store.accept(draft, "passed")
+        elif step is Next.AWAIT_OWNER:
+            store.await_owner(draft, "passed")
         elif step is Next.REVIEW:
             store.open_review(draft, "passed", store.review_label(draft))
         elif step is Next.REVISE:
@@ -82,7 +88,9 @@ class ReviewStep:
 
     @staticmethod
     def _then(review: EndedReview, outcome: Outcome | None) -> Next:
-        return after_reply(review.level, outcome, review.round, review.budget)
+        return after_reply(
+            review.level, outcome, review.round, review.budget, owner_version=review.owner_version
+        )
 
 
 def retry_task(scheduling: SchedulingStore, verification: VerificationStore, task_id: str) -> None:
