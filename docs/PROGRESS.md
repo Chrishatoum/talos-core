@@ -584,6 +584,20 @@ restart test saw a stranded failure), a missing reply starting a revision, an ow
 spending a round, reviewer corrections written to a log, and corrections obeyed as an
 instruction. The four final-review fixes each had tests that failed before the fix.
 
+### Test results after the owner review fixes (2026-12-13, macOS, fresh clone of `6ae5d81`, empty uv cache)
+| Command | Result |
+|---|---|
+| `uv sync --locked` | exit 0 |
+| `uv run --locked pytest` (Python 3.12.13) | 1282 passed |
+| `uv run --locked ruff check .` / `ruff format --check .` | clean / 176 files formatted |
+| `uv run --locked mypy` | no issues in 150 source files |
+| `git diff --check c6a6cbf..HEAD` | clean |
+| `pytest` on Python 3.14.10 | 1282 passed |
+| Restart, review cancellation and reliability tests, 20 runs | 48 passed each time |
+
+The commit after this clone changes this file only. Reverting each of the two fixes (ordering
+by timestamp; not catching the decoding failure) made its regression test fail.
+
 ### Rulings and choices awaiting review
 I-045 to I-062 in DECISIONS.md (I-057, I-059 and I-060 approved).
 
