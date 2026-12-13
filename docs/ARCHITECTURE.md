@@ -99,3 +99,39 @@ Phase 0 implements the labels, policy, disclosure grants (in memory; durable sin
 | Talos Bridge | Future scoped integrations |
 
 A modular Python monolith: one code repository, one application, logical modules rather than separate microservices. Keep the future frontend inside talos-core. The talos-vault directory is not a GitHub repository; optional local Git history only. Runtime state and credentials remain outside the checkout. Subsystem names are branding, not independent deployment or repository requirements.
+
+## Optional session and weekly routing
+
+Nexus accepts synthetic quota reports through trusted Python wiring. The ordinary
+routing table keeps its existing behavior when `quotas` is empty. To model a
+subscription, assign its destination a `QuotaPolicy` in `RoutingTable.quotas`.
+For example, the following policy keeps 10 session points and 5 weekly points
+in reserve. It estimates a writer dispatch at 4 session points and 2 weekly points.
+
+```python
+from talos.nexus.quota import Allowance, QuotaPolicy, QuotaReport
+
+policy = QuotaPolicy(Allowance(10, 5), {"writer": Allowance(4, 2)})
+# After wiring the table with quotas={"fake-cloud": policy}
+scheduler.report_quota(
+    "fake-cloud", QuotaReport(Allowance(80, 45), now, session_reset, weekly_reset)
+)
+```
+
+Use timezone-aware times and supply reports on the scheduler loop. A new report
+wakes the scheduler. A metered destination needs both windows, a role estimate
+and a report younger than five minutes by default. Either reset invalidates the
+report. Only a fresh observation restores allowance. After restart metered
+destinations wait for new observations. No eligible destination yields
+`no_destination`. Existing disclosure and review rules still apply.
+
+With quota routing enabled, available slots take priority. If the first eligible
+destination is unmetered it keeps precedence. Otherwise compare metered options
+by the smaller of the two remaining percentages after reserve and estimated cost.
+More room wins, then earlier reset, then configured preference and destination ID.
+Estimates are deducted before launch, refunded for denied or busy dispatches,
+and reconciled by newer observations. An in-flight estimate survives refresh.
+
+This is an in-memory scheduling heuristic. It cannot guarantee actual usage.
+Model one destination per independent allowance. Shared subscription pools,
+live usage collection and provider-specific cost calibration remain future work.

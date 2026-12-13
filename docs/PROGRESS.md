@@ -623,3 +623,12 @@ F1 to F5). Implementation in progress on `phase-6`, fake workers only.**
 personal data stay disabled until OS isolation, filesystem and egress restrictions,
 credential handling and the privacy gates are demonstrated on the target host and the owner
 approves.
+
+## 2026-12-13 — Optional quota routing with fake workers
+
+- Added deterministic session and weekly headroom, reserves, per-role estimates,
+  reset and freshness checks, and free-slot selection to Nexus. See ARCHITECTURE.md.
+- Full suite passed 1,346 tests. After adding delayed-report protection the focused
+  quota, scheduler and router suite passed 50 tests, including 13 quota cases.
+  Ruff, formatting and strict mypy passed for the changed Python files.
+- Trusted Python wiring only. No live usage source or shared-account accounting.
