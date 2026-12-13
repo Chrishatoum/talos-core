@@ -1,4 +1,5 @@
-"""Command line entry point: ``check-config``, ``runs``, ``state`` and ``grants``."""
+"""Command line entry point: ``check-config``, ``runs``, ``state``, ``grants``, the owner's
+task, goal and destination decisions, and the gate (``draft`` and ``review``)."""
 
 import argparse
 import os
@@ -7,10 +8,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from talos.config import Installation, load_installation
-from talos.errors import LedgerError, StateError, TalosError
+from talos.errors import ConfigError, LedgerError, StateError, TalosError
 from talos.forge.capacity import CapacityLimiter
 from talos.forge.ledger import RunLedger, RunRecord
 from talos.forge.processes import probe_group
+from talos.gate.service import GateService
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
 from talos.memory.recovery import Memory, damaged_content, open_memory
@@ -66,6 +68,7 @@ def main(
             entry = sub_actions.add_parser(name)
             entry.add_argument("target", help=f"{group} id")
             entry.add_argument("--config", dest="path", help="config file (default: $TALOS_CONFIG)")
+    _gate_parsers(commands)
     args = parser.parse_args(argv)
 
     path = args.path or (os.environ if env is None else env).get("TALOS_CONFIG")
@@ -82,11 +85,80 @@ def main(
             return _revoke_all(installation)
         if args.command in ("task", "goal", "destination"):
             return _decide(installation, args.command, args.action, args.target)
+        if args.command in ("draft", "review"):
+            return _gate(installation, args)
     except TalosError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     print("configuration OK (layout check only; this is not process isolation)")
     return 0
+
+
+def _gate_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    draft = commands.add_parser("draft", help="see and decide drafts; stop TALOS first")
+    actions = draft.add_subparsers(dest="action", required=True)
+    show = actions.add_parser("show", help="a draft, its changes, and a review request")
+    show.add_argument("target", help="task id")
+    show.add_argument("--version", type=int, help="version number (default: current)")
+    show.add_argument("--output", type=Path, help="write the exact bytes to a new file")
+    diff = actions.add_parser("diff", help="changes between two versions")
+    diff.add_argument("target", help="task id")
+    diff.add_argument("--from", dest="from_", type=int, help="default: the previous version")
+    diff.add_argument("--to", type=int, help="default: the current version")
+    approve = actions.add_parser("approve", help="approve the presented version")
+    reject = actions.add_parser("reject", help="reject the presented version")
+    for decision in (approve, reject):
+        decision.add_argument("request", help="review request id")
+        decision.add_argument("code", help="confirmation code")
+    approve.add_argument(
+        "--override-review",
+        action="store_true",
+        help="approve although the review failed, was inconclusive or incomplete",
+    )
+    review = commands.add_parser("review", help="what waits for you; stop TALOS first")
+    inbox = review.add_subparsers(dest="action", required=True).add_parser("inbox")
+    for entry in (show, diff, approve, reject, inbox):
+        entry.add_argument("--config", dest="path", help="config file (default: $TALOS_CONFIG)")
+
+
+def _gate(installation: Installation, args: argparse.Namespace) -> int:
+    owner = installation.config.owner_id
+    if owner is None:
+        raise ConfigError("gate commands need owner_id in the configuration")
+    memory = open_memory(installation.roots.state)
+    try:
+        gate = GateService(memory, utc_now, owner)
+        if args.command == "review":
+            entries = gate.inbox()
+            for entry in entries:
+                request = (
+                    ""
+                    if entry.request_id is None or entry.expires_at is None
+                    else f"  request {entry.request_id} until"
+                    f" {entry.expires_at.astimezone().strftime('%Y-%m-%d %H:%M %Z')}"
+                )
+                print(
+                    f"{entry.kind}  goal {entry.goal_id}  task {entry.task_id}  "
+                    f"{entry.status}{request}"
+                )
+            if not entries:
+                print("nothing waits for you")
+        elif args.action == "show" and args.output is not None:
+            gate.write_exact(args.target, args.version, args.output)
+            print(f"wrote {args.output}")
+        elif args.action == "show":
+            print(gate.show(args.target, args.version))
+        elif args.action == "diff":
+            print(gate.diff(args.target, args.from_, args.to), end="")
+        elif args.action == "approve":
+            status = gate.approve(args.request, args.code, override_review=args.override_review)
+            print(f"approved {args.request}: {status}")
+        else:
+            gate.reject(args.request, args.code)
+            print(f"rejected {args.request}: the draft keeps waiting for your decision")
+        return 0
+    finally:
+        memory.close()
 
 
 def _runs(installation: Installation, action: str, run_id: str) -> int:
