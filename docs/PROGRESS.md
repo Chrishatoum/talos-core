@@ -615,8 +615,14 @@ The minors above; Ubuntu untested; `independent_and_owner` cannot finish before 
 
 ## Phase 6: Owner approval and the draft workspace
 **Status: design and plan approved by the owner on 2026-12-13 (D-051 to D-058, refinements
-F1 to F5). Implementation in progress on `phase-6`, fake workers only.**
+F1 to F5). Implementation complete on `phase-6` and fake-worker branches, awaiting owner
+sign-off.**
 `docs/design/phase-6-gate.md`, `docs/design/phase-6-plan.md`.
+Tasks 1–9 provide durable review/disclosure requests, owner-authored versions, terminal-safe
+draft display, private Git checkpoints and exact disclosure grants. Tasks 10–11 add owner
+waiting protection, pending workspace cleanup, explicit workspace deletion and gate boundaries.
+The full Phase 6 gate passed at implementation time; live providers and personal data remain
+disabled.
 
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and

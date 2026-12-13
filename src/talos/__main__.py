@@ -4,7 +4,7 @@ task, goal and destination decisions, and the gate (``draft`` and ``review``).""
 import argparse
 import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from talos.config import Installation, load_installation
@@ -154,9 +154,12 @@ def _gate_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]
         ("authorize", "make the goal's folder a private Git repository"),
         ("revoke", "stop checkpoints; history stays"),
         ("sync", "commit versions that have no checkpoint yet"),
+        ("delete", "delete the goal workspace and checkpoint history"),
     ):
         entry = space_actions.add_parser(name, help=text)
         entry.add_argument("target", help="goal id")
+        if name == "delete":
+            entry.add_argument("--confirm", required=True, help="repeat the goal id")
         goal_entries.append(entry)
     for entry in (
         show,
@@ -178,12 +181,12 @@ def _gate(
     owner = installation.config.owner_id
     if owner is None:
         raise ConfigError("gate commands need owner_id in the configuration")
-    memory = open_memory(installation.roots.state)
+    git = find_git()
+    space = Workspace(
+        installation.roots.state / "workspace", None if git is None else GitRunner(git)
+    )
+    memory = open_memory(installation.roots.state, cleanup=space.remove_goal_dir)
     try:
-        git = find_git()
-        space = Workspace(
-            installation.roots.state / "workspace", None if git is None else GitRunner(git)
-        )
         gate = GateService(memory, utc_now, owner, space, registry)
         if args.command == "disclosure":
             if args.action == "show":
@@ -204,6 +207,9 @@ def _gate(
             elif args.action == "revoke":
                 gate.revoke(args.target)
                 print(f"checkpoints off for {args.target}; history kept")
+            elif args.action == "delete":
+                gate.delete_workspace(args.target, args.confirm)
+                print(f"deleted workspace {args.target}")
             else:
                 print(f"committed {gate.sync(args.target)}")
         elif args.command == "review":
@@ -267,6 +273,15 @@ def _runs(installation: Installation, action: str, run_id: str) -> int:
         ledger.close()
 
 
+def _workspace_cleanup(root: Path) -> Callable[[str], None]:
+    space = Workspace(root / "workspace", None)
+
+    def remove(goal_id: str) -> None:
+        space.remove_goal_dir(goal_id)
+
+    return remove
+
+
 def _state(installation: Installation, action: str) -> int:
     root = installation.roots.state
     if action == "check":
@@ -282,7 +297,7 @@ def _state(installation: Installation, action: str) -> int:
             return 1 if problems or damaged else 0
         finally:
             database.close()
-    memory = open_memory(root)
+    memory = open_memory(root, cleanup=_workspace_cleanup(root))
     try:
         if action == "list":
             work = memory.records.unfinished()
@@ -301,7 +316,7 @@ def _state(installation: Installation, action: str) -> int:
 
 def _decide(installation: Installation, group: str, action: str, target: str) -> int:
     root = installation.roots.state
-    memory = open_memory(root)
+    memory = open_memory(root, cleanup=_workspace_cleanup(root))
     try:
         store = SchedulingStore(memory.database, memory.content, utc_now)
         if group == "destination":
@@ -348,7 +363,8 @@ def _show_goal(root: Path, memory: Memory, store: SchedulingStore, goal_id: str)
 
 
 def _revoke_all(installation: Installation) -> int:
-    memory = open_memory(installation.roots.state)
+    root = installation.roots.state
+    memory = open_memory(root, cleanup=_workspace_cleanup(root))
     try:
         print(f"revoked {memory.grants.revoke_all()}")
         return 0

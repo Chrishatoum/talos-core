@@ -61,6 +61,23 @@ grant. Output holds ids, roles, states, reasons and destinations only.
   authentication error or a rate limit that gave no delay, and records who cleared it, when,
   and what the pause was.
 
+## Local draft and disclosure review
+These Phase 6 commands run while TALOS is stopped. Configure `owner_id` and use only synthetic
+content until the isolation gate is passed:
+
+- `python -m talos draft show <task id>` shows the exact presented version, diff and sanitized
+  bytes, and opens a 24-hour review request.
+- `python -m talos draft approve <request id> <code>` approves that exact version; use
+  `--override-review` only when the failed/incomplete review explicitly requires an override.
+- `python -m talos draft reject <request id> <code>` records rejection without approving.
+- `python -m talos draft checkout <task id>` writes the current stored version to the private
+  workspace; `draft import <task id>` records an owner-edited file as a new version.
+- `python -m talos disclosure show <task id>` shows exactly what a grant would disclose;
+  `disclosure approve` and `disclosure reject` decide that presentation separately.
+- `python -m talos workspace authorize <goal id>` enables private Git checkpoints;
+  `workspace sync`, `workspace revoke` and `workspace delete <goal id> --confirm <goal id>`
+  manage workspace history.
+
 ## Watching a synthetic run (offline preview)
 `uv run python -m tests.tools.dashboard_preview talos-preview.html` replays five synthetic
 scenarios with fake workers (parallel branches, a grant arriving, waiting for capacity, an

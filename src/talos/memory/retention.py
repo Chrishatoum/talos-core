@@ -16,7 +16,10 @@ from talos.memory.records import parse_time
 
 CONTENT_AGE = timedelta(days=30)
 HISTORY_AGE = timedelta(days=180)
-_ENDED = frozenset({"draft_ready", "cancelled", "abandoned"})  # failed waits for the owner
+_ENDED = frozenset({"draft_ready", "cancelled", "abandoned"})
+_WAITING_FOR_OWNER = frozenset(
+    {"awaiting_owner", "review_failed", "review_inconclusive", "review_incomplete"}
+)
 
 
 @dataclass(frozen=True)
@@ -28,11 +31,25 @@ class PurgeReport:
 
 def _ended_goals(database: Database) -> dict[str, datetime]:
     state: dict[str, tuple[bool, datetime | None]] = {}
-    for goal_id, task_state, ended_at in database.query(
-        "SELECT goal_id, state, ended_at FROM tasks"
+    for goal_id, task_state, ended_at, acceptance, wait_reason in database.query(
+        "SELECT goal_id, state, ended_at, acceptance, wait_reason FROM tasks"
     ):
         done, latest = state.get(str(goal_id), (True, None))
         if str(task_state) not in _ENDED or ended_at is None:
+            state[str(goal_id)] = (False, latest)
+            continue
+        if str(task_state) == "draft_ready" and str(acceptance) in _WAITING_FOR_OWNER:
+            state[str(goal_id)] = (False, latest)
+            continue
+        open_request = database.query(
+            "SELECT 1 FROM review_requests WHERE task_id IN"
+            " (SELECT task_id FROM tasks WHERE goal_id = ?) AND state = 'open' LIMIT 1",
+            (str(goal_id),),
+        )
+        if open_request:
+            state[str(goal_id)] = (False, latest)
+            continue
+        if str(wait_reason) == "awaiting_approval":
             state[str(goal_id)] = (False, latest)
             continue
         moment = parse_time(ended_at)
@@ -97,6 +114,12 @@ def purge(
             deleted += 1
     with database.transaction():
         for goal_id in sorted(old_history):
+            database.execute(
+                "INSERT INTO workspace_cleanups (goal_id, requested_at)"
+                " VALUES (?, ?) ON CONFLICT(goal_id) DO UPDATE SET"
+                " requested_at = excluded.requested_at",
+                (goal_id, marked),
+            )
             database.execute("DELETE FROM goals WHERE goal_id = ?", (goal_id,))
         database.execute(
             "DELETE FROM content WHERE removed_at IS NOT NULL"

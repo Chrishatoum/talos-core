@@ -123,6 +123,34 @@ def test_unfinished_goals_are_kept(world: MemoryWorld) -> None:
     assert all(world.content.intact(d) for d in world.content.digests())
 
 
+def test_goal_waiting_for_owner_is_never_purged(world: MemoryWorld) -> None:
+    goal = make_goal()
+    world.records.create_goal(goal, b"synthetic waiting goal")
+    task = make_task(goal.goal_id)
+    world.records.create_task(task, REQUIREMENTS, CRITERIA)
+    with world.database.transaction():
+        world.database.execute(
+            "UPDATE tasks SET state='draft_ready', acceptance='awaiting_owner',"
+            " ended_at=? WHERE task_id=?",
+            (START.isoformat(), task.task_id),
+        )
+    assert purge_at(world, timedelta(days=3650)).goals_removed == 0
+    assert world.database.query("SELECT count(*) FROM goals WHERE goal_id=?", (goal.goal_id,)) == [
+        (1,)
+    ]
+
+
+def test_purge_records_pending_workspace_cleanup(world: MemoryWorld, tmp_path: Path) -> None:
+    goal_id, _ = ended_goal(world)
+    goal_dir = tmp_path / "state" / "workspace" / goal_id
+    (goal_dir / ".git").mkdir(parents=True)
+    report = purge_at(world, timedelta(days=400))
+    assert report.goals_removed == 1
+    assert world.database.query(
+        "SELECT goal_id FROM workspace_cleanups WHERE goal_id=?", (goal_id,)
+    ) == [(goal_id,)]
+
+
 def test_shared_content_stays(world: MemoryWorld) -> None:
     ended_goal(world, b"shared goal text")
     world.clock.advance(days=20)

@@ -230,6 +230,33 @@ def test_revoke_stops_commits_and_keeps_history(world: MemoryWorld) -> None:
         service.sync(goal)
 
 
+def test_workspace_delete_needs_matching_confirmation(world: MemoryWorld) -> None:
+    task = drafted(world)
+    service = gate(world)
+    goal = goal_of(world, task)
+    path = service.checkout(task)
+    with pytest.raises(ConflictError):
+        service.delete_workspace(goal, "wrong")
+    assert path.exists()
+    service.delete_workspace(goal, goal)
+    assert not path.parent.exists()
+    assert world.database.query(
+        "SELECT count(*) FROM workspace_goals WHERE goal_id=?", (goal,)
+    ) == [(0,)]
+
+
+def test_workspace_delete_refuses_paths_outside_the_root(world: MemoryWorld) -> None:
+    task = drafted(world)
+    goal = goal_of(world, task)
+    space = workspace(world)
+    outside = world.state / "workspace" / goal
+    outside.mkdir(parents=True)
+    (outside / "marker").write_text("keep")
+    with pytest.raises(WorkspaceError):
+        space.remove_goal_dir("../" + goal)
+    assert (outside / "marker").exists()
+
+
 @needs_git
 def test_commit_messages_and_rows_hold_no_draft_text(world: MemoryWorld) -> None:
     task = drafted(world)

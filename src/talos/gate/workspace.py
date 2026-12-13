@@ -209,3 +209,14 @@ class Workspace:
             handle.flush()
             os.fsync(handle.fileno())
         temporary.replace(path)
+
+    def remove_goal_dir(self, goal_id: str) -> None:
+        """Idempotently remove one goal directory. Refuse symlinks and any path outside root."""
+        directory = self.goal_dir(goal_id)
+        if not directory.exists():
+            return
+        if directory.is_symlink():
+            raise WorkspaceError("the workspace goal directory is a symbolic link")
+        if not directory.resolve().is_relative_to(self.root.resolve()):
+            raise WorkspaceError("the workspace goal directory leaves the workspace")
+        shutil.rmtree(directory)

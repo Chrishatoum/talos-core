@@ -295,6 +295,15 @@ def test_delivery_route_does_not_import_council(name: str) -> None:
     assert importers_of(package(name), ("talos.council",)) == set()
 
 
+@pytest.mark.parametrize("name", ["sentinel", "forge", "council"])
+def test_gate_is_not_imported_by_delivery_or_review(name: str) -> None:
+    assert importers_of(package(name), ("talos.gate",)) == set()
+
+
+def test_memory_does_not_import_gate() -> None:
+    assert importers_of(package("memory"), ("talos.gate",)) == set()
+
+
 @pytest.mark.parametrize(
     "source", ["from talos.memory.records import Records", "import talos.nexus.router"]
 )

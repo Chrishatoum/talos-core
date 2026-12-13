@@ -269,6 +269,22 @@ class GateService:
         self._own_goal(goal_id)
         self._set_checkpoints(goal_id, on=False)
 
+    def delete_workspace(self, goal_id: str, confirm: str) -> None:
+        """Delete one goal's workspace and checkpoint history after an exact confirmation."""
+        self._own_goal(goal_id)
+        if confirm != goal_id:
+            raise ConflictError("workspace deletion requires the matching goal id")
+        self._space().remove_goal_dir(goal_id)
+        with self._db.transaction():
+            self._db.execute("DELETE FROM workspace_commits WHERE goal_id = ?", (goal_id,))
+            self._db.execute(
+                "DELETE FROM workspace_checkouts WHERE task_id IN"
+                " (SELECT task_id FROM tasks WHERE goal_id = ?)",
+                (goal_id,),
+            )
+            self._db.execute("DELETE FROM workspace_goals WHERE goal_id = ?", (goal_id,))
+            self._db.execute("DELETE FROM workspace_cleanups WHERE goal_id = ?", (goal_id,))
+
     def sync(self, goal_id: str) -> int:
         """Commit every version of the goal that has no checkpoint yet, in order, from the
         content store. Creates no version. Returns the commits made."""

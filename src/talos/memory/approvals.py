@@ -6,22 +6,38 @@ decided once, expires after 24 hours and is superseded by a new version, a cance
 abandon. Rows hold ids, digests, closed values and times only.
 """
 
-from datetime import UTC
+import hmac
+import re
+from datetime import UTC, timedelta
 from typing import Literal
 
 from talos.errors import ConflictError, StateError
-from talos.gate.requests import (
-    OVERRIDDEN,
-    REQUEST_TTL,
-    WAITING_FOR_OWNER,
-    code_matches,
-    confirmation_code,
-)
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
 from talos.memory.records import label_columns, new_identifier, parse_time, timestamp
 from talos.models import ContentLabel, StrictModel
 from talos.sentinel.authorizer import Clock
+
+_WAITING_FOR_OWNER = frozenset(
+    {"awaiting_owner", "review_failed", "review_inconclusive", "review_incomplete"}
+)
+_OVERRIDDEN = frozenset({"review_failed", "review_inconclusive", "review_incomplete"})
+_REQUEST_TTL = timedelta(hours=24)
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_CODE = re.compile(r"[0-9a-f]{12}")
+
+
+def _confirmation_code(digest: str) -> str:
+    if not _DIGEST.fullmatch(digest):
+        raise StateError("a confirmation code needs a digest")
+    return digest[:12]
+
+
+def _code_matches(digest: str, code: str) -> bool:
+    if not _CODE.fullmatch(code):
+        return False
+    return hmac.compare_digest(_confirmation_code(digest), code)
+
 
 RequestState = Literal["open", "approved", "rejected", "expired", "superseded"]
 
@@ -60,7 +76,7 @@ class ApprovalStore:
         draft waiting for the owner is presented."""
         with self._db.transaction():
             current = self._current(task_id)
-            if current is None or self._acceptance(task_id) not in WAITING_FOR_OWNER:
+            if current is None or self._acceptance(task_id) not in _WAITING_FOR_OWNER:
                 raise ConflictError("only a draft waiting for your decision can be presented")
             execution_id, digest = current
             now = self._clock()
@@ -85,7 +101,7 @@ class ApprovalStore:
                     execution_id,
                     digest,
                     timestamp(self._clock),
-                    (now + REQUEST_TTL).astimezone(UTC).isoformat(),
+                    (now + _REQUEST_TTL).astimezone(UTC).isoformat(),
                 ),
             )
             return self._load(request_id)
@@ -96,7 +112,7 @@ class ApprovalStore:
         request = self._open(request_id)
         with self._db.transaction():
             acceptance = self._check(request, code, owner_id)
-            overridden = acceptance in OVERRIDDEN
+            overridden = acceptance in _OVERRIDDEN
             if overridden and not override_review:
                 raise ConflictError(
                     f"the review ended {acceptance}: approving needs --override-review"
@@ -215,7 +231,7 @@ class ApprovalStore:
         )
         if state[0][0] != "open":
             raise ConflictError("the review request is no longer open")
-        if not code_matches(request.digest, code):
+        if not _code_matches(request.digest, code):
             raise ConflictError("the confirmation code does not match")
         owner = self._db.query(
             "SELECT g.owner_id FROM tasks t JOIN goals g ON g.goal_id = t.goal_id"
@@ -230,7 +246,7 @@ class ApprovalStore:
         if not self._content.intact(request.digest):
             raise ConflictError("the presented draft is damaged")
         acceptance = self._acceptance(request.task_id)
-        if acceptance not in WAITING_FOR_OWNER:
+        if acceptance not in _WAITING_FOR_OWNER:
             raise ConflictError("the draft is not waiting for your decision")
         return acceptance
 
@@ -285,7 +301,7 @@ def _request(row: tuple[object, ...]) -> ReviewRequest:
         task_id=str(task_id),
         execution_id=str(execution_id),
         digest=str(digest),
-        code=confirmation_code(str(digest)),
+        code=_confirmation_code(str(digest)),
         presented_at=str(presented),
         expires_at=str(expires),
         state=state,  # type: ignore[arg-type]
