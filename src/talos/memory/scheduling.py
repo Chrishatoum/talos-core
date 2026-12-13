@@ -11,6 +11,7 @@ from typing import Literal
 
 from talos.council.levels import ReviewLevel
 from talos.errors import ConflictError, StateError
+from talos.memory.approvals import supersede_requests
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
 from talos.memory.records import TaskState, label_from, parse_time, timestamp
@@ -392,6 +393,7 @@ class SchedulingStore:
             elif state in _UNFINISHED:
                 self._cancel_one(task_id, state, cancelled, cancelling)
             self._cascade(task_id, cancelled, cancelling)
+            supersede_requests(self._db, task_id, timestamp(self._clock))
             return CancelOutcome(tuple(cancelled), tuple(cancelling))
 
     def cancel_goal(self, goal_id: str) -> CancelOutcome:
@@ -431,6 +433,8 @@ class SchedulingStore:
                     "UPDATE tasks SET cancel_requested_at = ? WHERE task_id = ?",
                     (timestamp(self._clock), str(task)),
                 )
+            for (task,) in rows:
+                supersede_requests(self._db, str(task), timestamp(self._clock))
             return CancelOutcome(tuple(cancelled), tuple(cancelling))
 
     def settle_cancelled(self, task_id: str) -> None:
@@ -494,6 +498,7 @@ class SchedulingStore:
                 )
             self._end(task_id, "abandoned")
             self._event(task_id, "abandoned")
+            supersede_requests(self._db, task_id, timestamp(self._clock))
             cancelled: list[str] = []
             cancelling: list[str] = []
             self._cascade(task_id, cancelled, cancelling)

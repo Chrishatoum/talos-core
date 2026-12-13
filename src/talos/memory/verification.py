@@ -11,6 +11,7 @@ from talos.council.decisions import Next
 from talos.council.levels import ReviewLevel
 from talos.council.verdict import REVIEW_INSTRUCTION, Outcome, Verdict
 from talos.errors import ConflictError, StateError
+from talos.memory.approvals import supersede_requests
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
 from talos.memory.records import (
@@ -613,6 +614,7 @@ class VerificationStore:
             " AND invalidated_at IS NULL",
             (now, str(task_id)),
         )
+        supersede_requests(self._db, str(task_id), now)
 
 
 _VERDICTS = {Outcome.PASS: "pass", Outcome.FAIL: "fail", Outcome.INCONCLUSIVE: "inconclusive"}

@@ -1,0 +1,238 @@
+"""Review requests: the owner approves or rejects exactly the version presented (D-051, D-054,
+D-055, F2).
+
+A request binds one version (execution and digest) of a task waiting for the owner. It is
+decided once, expires after 24 hours and is superseded by a new version, a cancel or an
+abandon. Rows hold ids, digests, closed values and times only.
+"""
+
+from datetime import UTC
+from typing import Literal
+
+from talos.errors import ConflictError, StateError
+from talos.gate.requests import (
+    OVERRIDDEN,
+    REQUEST_TTL,
+    WAITING_FOR_OWNER,
+    code_matches,
+    confirmation_code,
+)
+from talos.memory.content import ContentStore
+from talos.memory.database import Database
+from talos.memory.records import new_identifier, parse_time, timestamp
+from talos.models import StrictModel
+from talos.sentinel.authorizer import Clock
+
+RequestState = Literal["open", "approved", "rejected", "expired", "superseded"]
+
+
+class ReviewRequest(StrictModel):
+    request_id: str
+    task_id: str
+    execution_id: str
+    digest: str
+    code: str
+    presented_at: str
+    expires_at: str
+    state: RequestState
+
+
+_COLUMNS = "request_id, task_id, execution_id, digest, presented_at, expires_at, state"
+
+
+def supersede_requests(database: Database, task_id: str, now: str) -> None:
+    """Mark every open request of the task superseded. Runs in the caller's transaction."""
+    database.execute(
+        "UPDATE review_requests SET state = 'superseded', decided_at = ?"
+        " WHERE task_id = ? AND state = 'open'",
+        (now, task_id),
+    )
+
+
+class ApprovalStore:
+    def __init__(self, database: Database, content: ContentStore, clock: Clock) -> None:
+        self._db = database
+        self._content = content
+        self._clock = clock
+
+    def present(self, task_id: str) -> ReviewRequest:
+        """The open request for the task's current version, opened if there is none. Only a
+        draft waiting for the owner is presented."""
+        with self._db.transaction():
+            current = self._current(task_id)
+            if current is None or self._acceptance(task_id) not in WAITING_FOR_OWNER:
+                raise ConflictError("only a draft waiting for your decision can be presented")
+            execution_id, digest = current
+            now = self._clock()
+            for row in self._db.query(
+                "SELECT " + _COLUMNS + " FROM review_requests"  # noqa: S608
+                " WHERE task_id = ? AND state = 'open'",
+                (task_id,),
+            ):
+                request = _request(row)
+                if request.execution_id != execution_id:
+                    supersede_requests(self._db, task_id, timestamp(self._clock))
+                elif now >= parse_time(request.expires_at):
+                    self._close(request.request_id, "expired")
+                else:
+                    return request
+            request_id = new_identifier()
+            self._db.execute(
+                "INSERT INTO review_requests (" + _COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, 'open')",  # noqa: S608
+                (
+                    request_id,
+                    task_id,
+                    execution_id,
+                    digest,
+                    timestamp(self._clock),
+                    (now + REQUEST_TTL).astimezone(UTC).isoformat(),
+                ),
+            )
+            return self._load(request_id)
+
+    def approve(
+        self, request_id: str, code: str, owner_id: str, *, override_review: bool = False
+    ) -> None:
+        request = self._open(request_id)
+        with self._db.transaction():
+            acceptance = self._check(request, code, owner_id)
+            overridden = acceptance in OVERRIDDEN
+            if overridden and not override_review:
+                raise ConflictError(
+                    f"the review ended {acceptance}: approving needs --override-review"
+                )
+            if override_review and not overridden:
+                raise ConflictError("there is no review outcome to override")
+            self._decide(request, "approved", owner_id, acceptance if overridden else None)
+            self._db.execute(
+                "UPDATE tasks SET acceptance = 'accepted' WHERE task_id = ?", (request.task_id,)
+            )
+
+    def reject(self, request_id: str, code: str, owner_id: str) -> None:
+        """A recorded decision, not an end state: the task keeps waiting for the owner."""
+        request = self._open(request_id)
+        with self._db.transaction():
+            self._check(request, code, owner_id)
+            self._decide(request, "rejected", owner_id, None)
+
+    def owner_decision(self, task_id: str) -> Literal["approved", "rejected"] | None:
+        """The owner's decision on the task's current version, if any. An approval of that
+        version outranks an earlier rejection of it; no clock is consulted."""
+        current = self._current(task_id)
+        if current is None:
+            return None
+        states = {
+            str(row[0])
+            for row in self._db.query(
+                "SELECT state FROM review_requests WHERE task_id = ? AND execution_id = ?"
+                " AND state IN ('approved', 'rejected')",
+                (task_id, current[0]),
+            )
+        }
+        if "approved" in states:
+            return "approved"
+        return "rejected" if states else None
+
+    # -- helpers --------------------------------------------------------------------------
+
+    def _open(self, request_id: str) -> ReviewRequest:
+        """The request if it is open and unexpired. An expired request is marked so, and that
+        mark is committed before the refusal."""
+        rows = self._db.query(
+            "SELECT " + _COLUMNS + " FROM review_requests WHERE request_id = ?",  # noqa: S608
+            (request_id,),
+        )
+        if not rows:
+            raise ConflictError("there is no such review request")
+        request = _request(rows[0])
+        if request.state != "open":
+            raise ConflictError(f"the review request is {request.state}")
+        if self._clock() >= parse_time(request.expires_at):
+            with self._db.transaction():
+                self._close(request_id, "expired")
+            raise ConflictError("the review request expired: show the draft again")
+        return request
+
+    def _check(self, request: ReviewRequest, code: str, owner_id: str) -> str:
+        """Every condition of a decision, inside the deciding transaction. Returns the
+        acceptance being decided."""
+        state = self._db.query(
+            "SELECT state FROM review_requests WHERE request_id = ?", (request.request_id,)
+        )
+        if state[0][0] != "open":
+            raise ConflictError("the review request is no longer open")
+        if not code_matches(request.digest, code):
+            raise ConflictError("the confirmation code does not match")
+        owner = self._db.query(
+            "SELECT g.owner_id FROM tasks t JOIN goals g ON g.goal_id = t.goal_id"
+            " WHERE t.task_id = ?",
+            (request.task_id,),
+        )
+        if not owner or str(owner[0][0]) != owner_id:
+            raise ConflictError("you are not the owner of this goal")
+        current = self._current(request.task_id)
+        if current != (request.execution_id, request.digest):
+            raise ConflictError("the draft changed since it was presented")
+        if not self._content.intact(request.digest):
+            raise ConflictError("the presented draft is damaged")
+        acceptance = self._acceptance(request.task_id)
+        if acceptance not in WAITING_FOR_OWNER:
+            raise ConflictError("the draft is not waiting for your decision")
+        return acceptance
+
+    def _decide(
+        self, request: ReviewRequest, state: str, owner_id: str, override: str | None
+    ) -> None:
+        self._db.execute(
+            "UPDATE review_requests SET state = ?, decided_at = ?, decided_by = ?,"
+            " override_reason = ? WHERE request_id = ? AND state = 'open'",
+            (state, timestamp(self._clock), owner_id, override, request.request_id),
+        )
+
+    def _close(self, request_id: str, state: str) -> None:
+        self._db.execute(
+            "UPDATE review_requests SET state = ?, decided_at = ?"
+            " WHERE request_id = ? AND state = 'open'",
+            (state, timestamp(self._clock), request_id),
+        )
+
+    def _current(self, task_id: str) -> tuple[str, str] | None:
+        """The task's current version: its highest-numbered successful attempt, for a finished
+        work task."""
+        rows = self._db.query(
+            "SELECT e.execution_id, a.digest FROM tasks t"
+            " JOIN executions e ON e.task_id = t.task_id"
+            " JOIN artifacts a ON a.execution_id = e.execution_id"
+            " WHERE t.task_id = ? AND t.kind = 'work' AND t.state = 'draft_ready'"
+            " AND e.status = 'success' ORDER BY e.attempt DESC LIMIT 1",
+            (task_id,),
+        )
+        return (str(rows[0][0]), str(rows[0][1])) if rows else None
+
+    def _acceptance(self, task_id: str) -> str:
+        rows = self._db.query("SELECT acceptance FROM tasks WHERE task_id = ?", (task_id,))
+        if not rows:
+            raise StateError("the task does not exist")
+        return str(rows[0][0])
+
+    def _load(self, request_id: str) -> ReviewRequest:
+        return _request(
+            self._db.query(
+                "SELECT " + _COLUMNS + " FROM review_requests WHERE request_id = ?",  # noqa: S608
+                (request_id,),
+            )[0]
+        )
+
+
+def _request(row: tuple[object, ...]) -> ReviewRequest:
+    request_id, task_id, execution_id, digest, presented, expires, state = row
+    return ReviewRequest(
+        request_id=str(request_id),
+        task_id=str(task_id),
+        execution_id=str(execution_id),
+        digest=str(digest),
+        code=confirmation_code(str(digest)),
+        presented_at=str(presented),
+        expires_at=str(expires),
+        state=state,  # type: ignore[arg-type]
+    )
