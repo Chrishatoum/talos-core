@@ -15,7 +15,23 @@ vault = "~/talos-vault"
 state = "~/.local/share/talos"
 config = "~/.config/talos"
 
-# Optional: live polling is disabled by default.
+# Phase 7 runs simulated workers only. Real providers stay off until the isolation gate.
+# [runtime]
+# mode = "simulated"
+
+# Optional Telegram interface. "simulated" never contacts Telegram. "bot-api" also needs
+# `talos serve --live-telegram`, and its first live run needs the owner's authorization.
+# Create the token file with `talos telegram setup`; never put the token in this file.
 # [telegram]
+# transport = "simulated"
 # allowed_user_ids = [123456789]
 # allowed_chat_ids = [123456789]
+# token_file = "~/.config/talos/telegram-token"
+#
+# Every /task submission gets this label (INTERNAL or stricter) and these criteria.
+# [telegram.submission]
+# classification = "internal"
+# domain = "university"
+# category = "deadlines"
+# criteria = ["Covers every exam listed", "Fits within the stated weeks"]
+# review_level = "independent_and_owner"

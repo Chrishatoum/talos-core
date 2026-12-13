@@ -49,7 +49,7 @@ def test_check_on_new_healthy_and_damaged_state(
     opened.close()
     assert command(layout, "state", "check") == 0
     out = capsys.readouterr().out
-    assert "schema version 6" in out
+    assert "schema version 7" in out
     assert "pending migrations 0" in out
     assert "problems none" in out
     (layout.state / "memory" / "content" / digest).write_bytes(b"altered")

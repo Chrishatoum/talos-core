@@ -71,9 +71,9 @@ class TelegramStore:
                 return False
             now = timestamp(self._clock)
             self._database.execute(
-                "INSERT INTO telegram_updates "
-                "(update_id, user_id, chat_id, kind, received_at) VALUES (?, ?, ?, ?, ?)",
-                (update.update_id, update.user_id, update.chat_id, update.kind, now),
+                "INSERT INTO telegram_updates (update_id, kind, outcome, received_at) "
+                "VALUES (?, ?, 'handled', ?)",
+                (update.update_id, update.kind, now),
             )
             return True
 
