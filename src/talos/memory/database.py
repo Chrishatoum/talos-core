@@ -20,6 +20,7 @@ from pathlib import Path
 from talos import files
 from talos.errors import ConflictError, StateError
 from talos.files import ensure_private_directory
+from talos.state_guard import require_active_state
 
 MIGRATIONS = Path(__file__).parent / "migrations"
 MINIMUM_SQLITE = (3, 37, 0)
@@ -89,6 +90,7 @@ class Database:
     def open(
         cls, state_root: Path, *, migrate: bool = True, migrations: Path = MIGRATIONS
     ) -> "Database":
+        require_active_state(state_root)
         if sqlite3.sqlite_version_info < MINIMUM_SQLITE:
             raise StateError("SQLite 3.37 or newer is required")
         files = _migration_files(migrations)
@@ -113,6 +115,7 @@ class Database:
             raise StateError("another TALOS process holds the state database") from None
         connection: sqlite3.Connection | None = None
         try:
+            require_active_state(state_root)
             existed = path.exists()
             if migrate and not existed:
                 cls._refuse_leftovers(base, path, existed=False)
@@ -353,6 +356,20 @@ class Database:
                 found.append("a record refers to one that does not exist")
         return tuple(found)
 
+    def snapshot_image(self, max_bytes: int) -> bytes:
+        """Consistent standalone image for offline verification, with no disk staging."""
+        with self._guard, self._translated():
+            pages = int(self._conn().execute("PRAGMA page_count").fetchone()[0])
+            page_size = int(self._conn().execute("PRAGMA page_size").fetchone()[0])
+            if pages * page_size > max_bytes:
+                raise StateError("snapshot database exceeds the offline size limit")
+            copy = sqlite3.connect(":memory:")
+            try:
+                self._conn().backup(copy)
+                return copy.serialize()
+            finally:
+                copy.close()
+
     def close(self) -> None:
         with self._guard:
             connection, self._connection = self._connection, None
@@ -362,3 +379,34 @@ class Database:
                 connection.close()
         if lock is not None:
             os.close(lock)
+
+
+def inspect_image(image: bytes) -> tuple[int, tuple[str, ...]]:
+    """Inspect an authenticated backup image in memory; never return an active database.
+
+    WAL images have persistent WAL header flags. A backup into an in-memory database
+    has no WAL file: use rollback header flags for deserialize's in-memory pager.
+    The source image and retained raw state are never changed.
+    """
+    connection = sqlite3.connect(":memory:")
+    try:
+        if len(image) < 100 or image[:16] != b"SQLite format 3\x00":
+            raise StateError("snapshot database is invalid")
+        connection.deserialize(image[:18] + b"\x01\x01" + image[20:])
+        connection.execute("PRAGMA query_only=ON")
+        if connection.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise StateError("snapshot database is damaged")
+        if connection.execute("PRAGMA foreign_key_check").fetchall():
+            raise StateError("snapshot database references are damaged")
+        applied = connection.execute(
+            "SELECT version, checksum FROM schema_migrations ORDER BY version"
+        ).fetchall()
+        expected = [(v, checksum) for v, checksum, _ in _migration_files(MIGRATIONS)]
+        if applied != expected:
+            raise StateError("snapshot schema does not match this release")
+        rows = connection.execute("SELECT digest FROM content WHERE removed_at IS NULL").fetchall()
+        return len(applied), tuple(str(row[0]) for row in rows)
+    except sqlite3.Error:
+        raise StateError("snapshot database could not be inspected") from None
+    finally:
+        connection.close()

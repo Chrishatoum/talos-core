@@ -32,7 +32,7 @@ isolation.
 | A damaged or missing database silently replaced | Enforced | Integrity and foreign key checks at startup; a database that is missing, empty or without migrations is refused once `memory/initialized` exists (written after the first migration commits), and also beside leftover content or sidecar files; nothing is repaired. |
 | Changed or missing content files | Enforced | Digest verified on every read; the work that needs them is blocked and the files are reported, never deleted. |
 | Grants revived or created by editing the database | **Open** | Anything running as your user can edit the database. The isolation gate must show that workers cannot reach the state root. |
-| Restoring an older database copy | **Open** | Revives grants spent since the copy. Phase 8 must revoke all grants on any restore. |
+| Restoring an older database copy | Guarded only through Phase 8 API | Supported restore publishes only sealed ciphertext with no runnable database; both durable openers refuse quarantine. No activation exists. Manually copying raw databases remains unsafe; future activation must reconcile deletions, revoke grants and prevent replay. |
 | Content changed after approval | Enforced | Digest of the bytes actually delivered. |
 | Content reaching a provider unchecked | Enforced on the dispatcher route only | Every item, including the instruction, is authorized together; no unlabelled text field. |
 | Malformed or hostile provider replies and events | Enforced | Exact types and ranges; exception messages never read; bounded events. |
@@ -54,7 +54,7 @@ isolation.
 | Network exfiltration by a worker | **Open** | Egress control needed before live use. |
 | Trusted code mislabelling content, calling a provider directly or using loaded vault items unchecked | **Open** | Python cannot prevent it; rely on review and tests. |
 | Dependency or supply chain compromise | Partly | Few dependencies, locked hashes; no auditing. |
-| Disk theft, backup exposure | **Open** | Encryption and backup handling (Phase 8). |
+| Disk theft, backup exposure | Partial | Phase 8 uses authenticated encrypted backups with separate symmetric keys. Host disk/swap encryption, key custody, target media and restore activation remain unverified. |
 
 ## Known limitations
 - Phase 4: "Cancelled · destination held" means the attempt's destination has a run whose

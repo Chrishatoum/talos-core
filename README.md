@@ -58,5 +58,12 @@ Private personal vault with university, career, coding, schedule, finance, peopl
 ## Privacy-first setup
 Start with synthetic data and no live credentials. Create only the application repository initially. Keep the real vault, runtime state and credentials outside it, following docs/SAFETY.md. See docs/GETTING_STARTED.md for the owner checklist and Claude's first assignment.
 
+## Offline deployment rehearsal
+
+Phase 8 adds bounded authenticated backups, sealed restore quarantine and an offline
+service lifecycle harness. These use synthetic state only and do not activate restored
+work. See [the runbook](docs/DEPLOYMENT.md) for commands, key custody, maintenance
+locking and the Phase 6/7 and Ubuntu requirements. No live deployment is included.
+
 ## Repository strategy
 Create a single private GitHub repository named `talos-core`. All branded subsystems are modules in that repository. See docs/ARCHITECTURE.md for their names and boundaries. The private vault is a separate local directory, not a remote repository. The future dashboard remains inside talos-core.

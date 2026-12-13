@@ -29,6 +29,8 @@ talos-core/
     errors.py
     __main__.py  # check-config, runs, state, grants, task, goal, destination
     service.py   # Later: application service
+    state_guard.py # Shared inhibition checks at durable state openers
+    operations/  # Offline maintenance, authenticated snapshots, sealed quarantine, rehearsal
     atlas/       # Planning: trusted plans and their validation
     nexus/       # Scheduling and routing: readiness, router, requests, scheduler, status
     forge/       # Provider adapters and execution

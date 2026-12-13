@@ -193,3 +193,18 @@ The owner approved the Phase 5 plan and kept the corrections reviewer as a contr
 | I-060 | A writer whose review task waits on the owner reads "Under review: <reason>" (`awaiting_approval`, `policy_blocked`, `input_too_large`, `content_damaged`). | The owner must see that the review needs them. |
 | I-061 | Owner fix: the latest revision of a task is the one that revised its highest attempt number, never the latest timestamp. | Attempts only grow, so a clock adjustment cannot select an older draft or older corrections. |
 | I-062 | Owner fix: a stored check specification that cannot be decoded ends only its own task as `review_incomplete`, like a damaged draft (I-051); the scheduler continues. | One damaged specification must never stop the whole scheduler. |
+
+## Phase 8 independent implementation choices (awaiting milestone sign-off)
+
+The owner approved independent offline work and the quarantine-first refinement in
+this session. These implementation choices do not authorize integration or deployment.
+Phase-prefixed ids avoid colliding with decisions being added independently in Phase 6/7.
+
+| ID | Choice | Rationale |
+|---|---|---|
+| P8-01 | Restore publishes only authenticated ciphertext in sealed quarantine. There is no extraction or activation API. Both durable state openers reject inhibition/quarantine before and after acquiring their locks. | Selectively revoking known grants cannot account for later deletions, decisions or future interface state. Even without the marker, there is no restored runnable database. |
+| P8-02 | AES-256-GCM-SIV through the locked `cryptography` dependency, a random 32-byte symmetric recovery key, random 12-byte nonce and the full authentication tag over all manifest/payload bytes; format magic is associated data. | Use a maintained authenticated cipher. The key authenticates a key holder, not distinct signer identity; checksums only establish internal consistency. |
+| P8-03 | Reuse database then run-ledger locks; hold both through durable inhibition, capture, publication and source revalidation. Failures after inhibition keep a marker across reboot. Host mask/stop/cgroup verification remains an administrator prerequisite. | Close normal startup races without introducing a competing lock. Application checks are not a substitute for quiescing editors or uncontained workers. |
+| P8-04 | Include all private files under current memory/runs/work roots except active lock files; reject unknown roots. Preserve raw SQLite sidecars and a separate logical image checked in memory. No restored files are opened writable. | Avoid guessing which scratch, hold or owner-edit evidence is disposable; force a new inventory when Phase 6 arrives. |
+| P8-05 | Cap offline format at 10,000 entries, 32 MiB decoded data including the logical database image, and 64 MiB JSON. Publish verified ciphertext without overwrite. | Bound parsing and memory use; larger production states need a reviewed streaming solution. |
+| P8-06 | State validity and a synthetic foreground lock/signal harness only. Production readiness/heartbeat/interface health and actual systemd behavior remain contracts and target tests. | Avoid pretending missing Phase 7 interfaces exist. No provider, scheduler, timer, purge, network or activation is enabled. |

@@ -36,11 +36,14 @@ and take `--config <config>`. None starts work or creates a grant.
   ended (every task has a draft, failed or was cancelled). Goals with unfinished or
   interrupted tasks are never removed, and neither are spent or revoked grant ids. Deleted
   content is not securely erased.
-- `python -m talos grants revoke-all` revokes every usable grant. Do this after restoring any
-  older copy of the state.
+- `python -m talos grants revoke-all` revokes every usable grant in current active state.
+  Revoking grants alone is not a safe restore procedure. Use the sealed quarantine
+  described in [DEPLOYMENT](DEPLOYMENT.md); no restore activation is currently supported.
 
 If the database is damaged or missing beside leftover files, TALOS stops and repairs nothing:
-restore from your own copy, or move the leftovers aside deliberately. To start over on purpose, also delete `memory/initialized`; the spent-grant history is then gone, so only do this when you mean to discard it.
+keep the damaged state intact and follow the sealed quarantine procedure in
+[DEPLOYMENT](DEPLOYMENT.md). Do not delete initialization markers or move an old database
+into active state: that discards permission history and may revive old authorizations.
 
 ## Tasks, goals and destinations
 These commands also need TALOS stopped, take `--config <config>`, start no work and create no

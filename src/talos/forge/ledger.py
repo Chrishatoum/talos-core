@@ -21,10 +21,11 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, StringConstraints, ValidationError
 
-from talos.errors import LedgerError
+from talos.errors import LedgerError, StateError
 from talos.files import ensure_private_directory, sync_directory, write_all
 from talos.forge.processes import GroupState, probe_group
 from talos.models import Name, StrictModel
+from talos.state_guard import require_active_state
 
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
 _MAX_RECORD_BYTES = 4096
@@ -113,6 +114,7 @@ class RunLedger:
 
     @classmethod
     def open(cls, state_root: Path) -> "RunLedger":
+        require_active_state(state_root)
         runs = state_root / "runs"
         try:
             _private_directory(runs)
@@ -127,7 +129,11 @@ class RunLedger:
             raise LedgerError("another TALOS process holds the run records") from None
         ledger = cls(state_root, lock)
         try:
+            require_active_state(state_root)
             ledger._load()
+        except StateError:
+            ledger.close()
+            raise
         except OSError:
             ledger.close()
             raise LedgerError("the run records could not be read") from None

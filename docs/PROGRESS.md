@@ -613,6 +613,90 @@ isolation gate.
 The minors above; Ubuntu untested; `independent_and_owner` cannot finish before Phase 6
 (dependents wait); code tests wait for the isolation gate (D-042).
 
+## Phase 8 — Independent offline delivery (2026-12-13)
+
+**Status: implemented, tested and independently reviewed; awaiting owner milestone
+sign-off. Phase 6/7 integration and Ubuntu acceptance are not complete.** Work stayed
+in the `talos-core-phase-8` worktree on `phase-8`, based on `7f8ba5b`. No merge, push,
+worktree removal, deployment, provider activation or real data was performed.
+
+### Delivered
+
+- Shared fail-closed inhibition/quarantine checks at both durable state openers,
+  before and after their existing lock acquisitions.
+- Offline maintenance uses the database then run-ledger locks, holds both through
+  capture/publication/source revalidation, and preserves inhibition on failure.
+  Completion-sync failure recreates the marker best-effort. Host mask/stop/cgroup
+  verification remains an explicit prerequisite, not an application-side claim.
+- Bounded AES-256-GCM-SIV authenticated snapshots with a separate 32-byte recovery
+  key. The entire manifest and payload are authenticated, not just checksummed.
+  Current memory/runs/work files, raw SQLite sidecars, held-run evidence and owner
+  edits are retained, plus a logical SQLite image for in-memory verification.
+- Wrong keys, tampering, malformed entries, traversal, links, special files,
+  ownership/permission problems, changing trees, excessive size, missing state,
+  incompatible schema/release and damaged referenced content fail closed.
+- No-overwrite ciphertext publication and sealed quarantine restore. No extraction
+  or activation command exists; old grants/tasks/approvals cannot become active through
+  restore. Raw database copies outside this route remain unsafe.
+- Local state-check/key-generation/backup/quarantine CLI with fixed error output;
+  foreground signal/lock rehearsal and a network-disabled systemd template.
+- [Runbook](DEPLOYMENT.md), [implementation contract](design/phase-8-plan.md),
+  [independent review](design/phase-8-review.md), and decisions P8-01 through P8-06.
+  Updated old getting-started restore advice so grant revocation alone is not presented
+  as a safe recovery procedure.
+
+### Validation
+
+Environment: macOS, CPython 3.12.13; `cryptography` locked at 51.0.1. Git and `uv`
+needed approved execution outside the editor sandbox. Initial worktree was clean on
+`phase-8`; baseline was 1,282 passing tests. All fixtures and keys were synthetic.
+
+| Final check | Actual result |
+|---|---|
+| `uv run --locked pytest` | **1,332 passed**, 92.69 seconds |
+| `uv run --locked ruff check .` | All checks passed |
+| `uv run --locked ruff format --check .` | 194 files already formatted |
+| `uv run --locked mypy` | No issues in 164 source files; strict mode |
+| Focused Phase 8 regression suite | 50 passed |
+
+New tests cover real lock contention and the precheck/acquisition race; persistent
+inhibition after abrupt process death; SIGTERM/SIGKILL of the synthetic harness;
+committed WAL-only data after an unclean exit; sealed restore containing usable grants,
+pending work and held records; authentication and malformed snapshots; existing-target
+preservation; unsafe/changing trees; allocation bounds; fixed parser errors; and injected
+publication/completion-sync failures. No systemd or Ubuntu test was run.
+
+### Independent review
+
+A fresh reviewer found three P2 findings: allocation before the size check, argument
+parser echo, and lost inhibition on completion-sync failure. All were fixed with
+regressions. Source re-review confirmed all three resolved and **no remaining blocking
+finding within the approved offline scope**. The reviewer inspected source/tests and
+did not execute tests; the implementation agent ran the results above.
+
+### Outstanding and integration requirements
+
+- **Phase 6:** final workspace/Git/deletion/pending-cleanup inventory, approval schema
+  and retention exemptions. Unknown state roots currently fail closed.
+- **Phase 7:** actual service lifecycle, one lock owner, readiness/heartbeat/interface
+  health, safe credentials, shutdown, deduplication and fresh update boundary.
+- **Restore activation:** deliberately unavailable. Owner reconciliation of later
+  deletions/decisions/holds, revoked grants, superseded requests, nondispatchable old
+  work and new authorization must be designed/tested before any activation.
+- **Ubuntu/host:** encryption/swap/mount identity, independent backup media/key custody,
+  systemd restrictions/restart/cgroup cleanup, private administration, core-dump policy,
+  power/reboot behavior and measured disaster recovery remain unverified.
+- **Limits:** 32 MiB decoded state including the logical database image, 10,000 entries,
+  64 MiB JSON; larger state needs a reviewed streaming design. Authentication does not
+  prove freshness. Same-uid hostile processes are outside the existing threat model.
+  Persistent host masking is essential if storage cannot persist inhibition.
+- No scheduled backup/purge, automatic upgrade/rollback or active restore exists.
+  Seven daily/four weekly backups and 24-hour RPO/two-hour recovery remain proposals,
+  dependent on eventual state size, hardware and storage. Existing retention is unchanged.
+
+The independent offline deliverable is ready for owner review. Integration remains
+blocked on explicit owner approval; this entry does not claim full Phase 8 host acceptance.
+
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and
 personal data stay disabled until OS isolation, filesystem and egress restrictions,
