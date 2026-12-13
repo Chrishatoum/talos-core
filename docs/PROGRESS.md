@@ -636,6 +636,10 @@ The independent review found and the implementation now addresses:
 `python-telegram-bot==22.8` is locked for the transport layer. No bot token, live polling,
 real provider or personal data is enabled.**
 
+Revised design and 12-task plan approved on 2026-12-13 with decisions D-059 to D-061 and
+refinements R1 to R5 (D-062 to D-066). Telegram is the primary interface; WhatsApp is on
+hold. Not merged: `dual-messaging` (inspected only) and `quota-routing`.
+
 ## Isolation gate (required before any live use)
 **Status: not started.** Defined in PHASES.md. Real provider calls, including smoke tests, and
 personal data stay disabled until OS isolation, filesystem and egress restrictions,
