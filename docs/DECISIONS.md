@@ -171,7 +171,7 @@ The owner approved the Phase 5 plan and kept the corrections reviewer as a contr
 | D-049 | Recording a review reply or a check result and applying its resulting state change (acceptance, owner wait, revision) happen in one transaction. | A crash must never strand a recorded failure without its revision. |
 | D-050 | Review attempts record references to the exact drafts they receive: the reviewed draft and every input draft sent. | The disclosure history is complete even for attempts that produce no writer draft. |
 
-## Implementation choices made during Phase 5 (I-057, I-059, I-060 approved by the owner 2026-12-13; the rest awaiting sign-off)
+## Implementation choices made during Phase 5 (accepted with sign-off, 2026-12-13)
 
 | ID | Choice | Rationale |
 |---|---|---|

@@ -507,8 +507,8 @@ mypy clean. Not part of the application: nothing under `src/talos` imports it. I
 private capacity counter for the worker slots, which is acceptable in a test tool.
 
 ## Phase 5: Independent review
-**Status: all 11 plan tasks implemented on `phase-5`, fake workers only; final review done and
-its findings fixed; awaiting owner sign-off. Not merged, not pushed.** Design and plan approved 2026-12-12
+**Status: signed off by the owner on 2026-12-13 at `57567d0` and fast-forward merged into the
+local `main`. Not pushed.** Fake workers only. Design and plan approved 2026-12-12
 (D-039 to D-043, D-045 to D-050): `docs/design/phase-5-review.md`,
 `docs/design/phase-5-plan.md`.
 
@@ -598,8 +598,16 @@ instruction. The four final-review fixes each had tests that failed before the f
 The commit after this clone changes this file only. Reverting each of the two fixes (ordering
 by timestamp; not catching the decoding failure) made its regression test fail.
 
-### Rulings and choices awaiting review
-I-045 to I-062 in DECISIONS.md (I-057, I-059 and I-060 approved).
+### Rulings and choices
+I-045 to I-062 in DECISIONS.md, accepted with sign-off.
+
+### Approval
+Owner sign-off: **given 2026-12-13** at `57567d0`, after the owner verified both fixes and
+reran their regression tests. Authorized: a fast-forward merge of `phase-5` into the local
+`main`; no push. The four deferred minors move to Phase 6. Known gaps carried forward:
+Ubuntu untested (does not block the local merge); `independent_and_owner` waits for Phase 6;
+code tests wait for the isolation gate. Live providers and personal data stay behind the
+isolation gate.
 
 ### Deferred issues
 The minors above; Ubuntu untested; `independent_and_owner` cannot finish before Phase 6
