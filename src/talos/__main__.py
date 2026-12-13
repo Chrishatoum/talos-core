@@ -13,6 +13,7 @@ from talos.forge.capacity import CapacityLimiter
 from talos.forge.ledger import RunLedger, RunRecord
 from talos.forge.processes import probe_group
 from talos.gate.service import GateService
+from talos.gate.workspace import GitRunner, Workspace, find_git
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
 from talos.memory.recovery import Memory, damaged_content, open_memory
@@ -85,7 +86,7 @@ def main(
             return _revoke_all(installation)
         if args.command in ("task", "goal", "destination"):
             return _decide(installation, args.command, args.action, args.target)
-        if args.command in ("draft", "review"):
+        if args.command in ("draft", "review", "workspace"):
             return _gate(installation, args)
     except TalosError as error:
         print(f"error: {error}", file=sys.stderr)
@@ -105,6 +106,9 @@ def _gate_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]
     diff.add_argument("target", help="task id")
     diff.add_argument("--from", dest="from_", type=int, help="default: the previous version")
     diff.add_argument("--to", type=int, help="default: the current version")
+    checkout = actions.add_parser("checkout", help="write the current version to your folder")
+    checkout.add_argument("target", help="task id")
+    checkout.add_argument("--discard-edits", action="store_true", help="replace a file you changed")
     approve = actions.add_parser("approve", help="approve the presented version")
     reject = actions.add_parser("reject", help="reject the presented version")
     for decision in (approve, reject):
@@ -117,7 +121,18 @@ def _gate_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]
     )
     review = commands.add_parser("review", help="what waits for you; stop TALOS first")
     inbox = review.add_subparsers(dest="action", required=True).add_parser("inbox")
-    for entry in (show, diff, approve, reject, inbox):
+    space = commands.add_parser("workspace", help="Git checkpoints per goal; stop TALOS first")
+    space_actions = space.add_subparsers(dest="action", required=True)
+    goal_entries = []
+    for name, text in (
+        ("authorize", "make the goal's folder a private Git repository"),
+        ("revoke", "stop checkpoints; history stays"),
+        ("sync", "commit versions that have no checkpoint yet"),
+    ):
+        entry = space_actions.add_parser(name, help=text)
+        entry.add_argument("target", help="goal id")
+        goal_entries.append(entry)
+    for entry in (show, diff, checkout, approve, reject, inbox, *goal_entries):
         entry.add_argument("--config", dest="path", help="config file (default: $TALOS_CONFIG)")
 
 
@@ -127,8 +142,21 @@ def _gate(installation: Installation, args: argparse.Namespace) -> int:
         raise ConfigError("gate commands need owner_id in the configuration")
     memory = open_memory(installation.roots.state)
     try:
-        gate = GateService(memory, utc_now, owner)
-        if args.command == "review":
+        git = find_git()
+        space = Workspace(
+            installation.roots.state / "workspace", None if git is None else GitRunner(git)
+        )
+        gate = GateService(memory, utc_now, owner, space)
+        if args.command == "workspace":
+            if args.action == "authorize":
+                gate.authorize(args.target)
+                print(f"checkpoints on for {args.target}")
+            elif args.action == "revoke":
+                gate.revoke(args.target)
+                print(f"checkpoints off for {args.target}; history kept")
+            else:
+                print(f"committed {gate.sync(args.target)}")
+        elif args.command == "review":
             entries = gate.inbox()
             for entry in entries:
                 request = (
@@ -148,6 +176,8 @@ def _gate(installation: Installation, args: argparse.Namespace) -> int:
             print(f"wrote {args.output}")
         elif args.action == "show":
             print(gate.show(args.target, args.version))
+        elif args.action == "checkout":
+            print(f"wrote {gate.checkout(args.target, discard_edits=args.discard_edits)}")
         elif args.action == "diff":
             print(gate.diff(args.target, args.from_, args.to), end="")
         elif args.action == "approve":

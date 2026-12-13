@@ -57,7 +57,9 @@ def test_only_the_dispatcher_calls_run() -> None:
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "run"
     }
-    assert callers == {SRC / "forge" / "dispatcher.py"}
+    # The dispatcher runs providers; the gate workspace runs the system git (D-053, owner
+    # decision 5) with a fixed argument list and no shell.
+    assert callers == {SRC / "forge" / "dispatcher.py", SRC / "gate" / "workspace.py"}
 
 
 def test_vault_cannot_deliver() -> None:
@@ -108,7 +110,7 @@ def using(sources: Sources, wanted: Callable[[str], bool], allowed: set[str]) ->
 
 
 def subprocess_importers(sources: Sources) -> set[str]:
-    allowed = {"supervisor.py", "executor.py"}
+    allowed = {"supervisor.py", "executor.py", "workspace.py"}  # workspace.py: Git (D-053)
     return {n for n, t in sources if n not in allowed and "subprocess" in imports(t)}
 
 

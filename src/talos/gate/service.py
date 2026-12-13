@@ -5,16 +5,19 @@ configured owner of a goal sees or decides its drafts, and the inbox carries ids
 times, never draft text.
 """
 
+import hashlib
 import os
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from talos.errors import ConflictError, StateError
+from talos.council.checks import decode_checks
+from talos.errors import ConflictError, StateError, WorkspaceError
 from talos.gate.display import sanitize, version_diff
 from talos.gate.requests import OVERRIDDEN, WAITING_FOR_OWNER
+from talos.gate.workspace import GitRunner, Workspace
 from talos.memory.approvals import ApprovalStore
-from talos.memory.records import label_from, parse_time
+from talos.memory.records import label_from, parse_time, timestamp
 from talos.memory.recovery import Memory
 from talos.memory.scheduling import SchedulingStore
 from talos.models import StrictModel
@@ -40,8 +43,11 @@ class Version(StrictModel):
 
 
 class GateService:
-    def __init__(self, memory: Memory, clock: Clock, owner_id: str) -> None:
+    def __init__(
+        self, memory: Memory, clock: Clock, owner_id: str, workspace: Workspace | None = None
+    ) -> None:
         self._memory = memory
+        self._workspace = workspace
         self._db = memory.database
         self._content = memory.content
         self._clock = clock
@@ -131,6 +137,88 @@ class GateService:
     def reject(self, request_id: str, code: str) -> None:
         self._approvals.reject(request_id, code, self._owner)
 
+    # -- workspace ------------------------------------------------------------------------
+
+    def checkout(self, task_id: str, *, discard_edits: bool = False) -> Path:
+        """Write the current version to the goal's directory. Refuses to replace a file that
+        differs from what TALOS last wrote there, unless ``discard_edits``. For a goal with
+        authorized checkpoints, every version not yet committed is committed first."""
+        space = self._space()
+        versions = self._versions(task_id)
+        current = versions[-1]
+        goal_id = self._goal_of(task_id)
+        path = space.draft_path(goal_id, task_id, self._is_json(task_id))
+        existing = space.read(path)
+        if existing is not None and not discard_edits and existing != self._read(current):
+            written = self._db.query(
+                "SELECT written_digest FROM workspace_checkouts WHERE task_id = ?", (task_id,)
+            )
+            if not written or hashlib.sha256(existing).hexdigest() != str(written[0][0]):
+                raise ConflictError(
+                    "the file has changes you made: import them, or pass --discard-edits"
+                )
+        if self._authorized(goal_id):
+            self.sync(goal_id)
+        space.ensure(goal_id)
+        space.write(path, self._read(current))
+        with self._db.transaction():
+            self._db.execute(
+                "INSERT INTO workspace_checkouts (task_id, execution_id, digest, written_digest,"
+                " checked_out_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (task_id) DO UPDATE SET"
+                " execution_id = excluded.execution_id, digest = excluded.digest,"
+                " written_digest = excluded.written_digest,"
+                " checked_out_at = excluded.checked_out_at",
+                (task_id, current.execution_id, current.digest, current.digest, self._now()),
+            )
+        return path
+
+    def authorize(self, goal_id: str) -> None:
+        """Turn on Git checkpoints for one goal: its directory becomes a private repository."""
+        self._own_goal(goal_id)
+        git = self._git()
+        directory = self._space().ensure(goal_id)
+        git.init(directory)
+        self._set_checkpoints(goal_id, on=True)
+
+    def revoke(self, goal_id: str) -> None:
+        """Stop future checkpoints. History stays until the goal's workspace is deleted."""
+        self._own_goal(goal_id)
+        self._set_checkpoints(goal_id, on=False)
+
+    def sync(self, goal_id: str) -> int:
+        """Commit every version of the goal that has no checkpoint yet, in order, from the
+        content store. Creates no version. Returns the commits made."""
+        self._own_goal(goal_id)
+        if not self._authorized(goal_id):
+            raise WorkspaceError("checkpoints are not authorized for this goal")
+        git = self._git()
+        directory = self._space().ensure(goal_id)
+        git.init(directory)
+        made = 0
+        for task_id, ext in self._goal_tasks(goal_id):
+            for version in self._versions(task_id):
+                if self._db.query(
+                    "SELECT 1 FROM workspace_commits WHERE execution_id = ?",
+                    (version.execution_id,),
+                ):
+                    continue
+                author = "owner" if version.author == "you" else "TALOS"
+                message = (
+                    f"task {task_id} v{version.number} by {author} digest {version.digest[:12]}"
+                    f"\n\nexecution {version.execution_id}\n"
+                )
+                commit = git.commit_bytes(
+                    directory, f"{task_id}.{ext}", self._read(version), message
+                )
+                with self._db.transaction():
+                    self._db.execute(
+                        "INSERT INTO workspace_commits (execution_id, goal_id, commit_id,"
+                        " committed_at) VALUES (?, ?, ?, ?)",
+                        (version.execution_id, goal_id, commit, self._now()),
+                    )
+                made += 1
+        return made
+
     # -- inbox ----------------------------------------------------------------------------
 
     def inbox(self) -> tuple[InboxEntry, ...]:
@@ -173,6 +261,62 @@ class GateService:
         return tuple(entries)
 
     # -- helpers --------------------------------------------------------------------------
+
+    def _now(self) -> str:
+        return timestamp(self._clock)
+
+    def _space(self) -> Workspace:
+        if self._workspace is None:
+            raise WorkspaceError("the draft workspace is not configured")
+        return self._workspace
+
+    def _git(self) -> GitRunner:
+        git = self._space().git
+        if git is None:
+            raise WorkspaceError("git was not found: checkpoints are unavailable")
+        return git
+
+    def _own_goal(self, goal_id: str) -> None:
+        owner = self._db.query("SELECT owner_id FROM goals WHERE goal_id = ?", (goal_id,))
+        if not owner or str(owner[0][0]) != self._owner:
+            raise ConflictError("there is no such goal of yours")
+
+    def _goal_of(self, task_id: str) -> str:
+        return str(self._db.query("SELECT goal_id FROM tasks WHERE task_id = ?", (task_id,))[0][0])
+
+    def _authorized(self, goal_id: str) -> bool:
+        rows = self._db.query(
+            "SELECT checkpoints FROM workspace_goals WHERE goal_id = ?", (goal_id,)
+        )
+        return bool(rows) and rows[0][0] == 1
+
+    def _set_checkpoints(self, goal_id: str, *, on: bool) -> None:
+        with self._db.transaction():
+            self._db.execute(
+                "INSERT INTO workspace_goals (goal_id, checkpoints, changed_at, changed_by)"
+                " VALUES (?, ?, ?, ?) ON CONFLICT (goal_id) DO UPDATE SET"
+                " checkpoints = excluded.checkpoints, changed_at = excluded.changed_at,"
+                " changed_by = excluded.changed_by",
+                (goal_id, 1 if on else 0, self._now(), self._owner),
+            )
+
+    def _is_json(self, task_id: str) -> bool:
+        rows = self._db.query("SELECT checks_digest FROM tasks WHERE task_id = ?", (task_id,))
+        if not rows or rows[0][0] is None:
+            return False
+        return decode_checks(self._content.read(str(rows[0][0]))).format == "json"
+
+    def _goal_tasks(self, goal_id: str) -> list[tuple[str, str]]:
+        """Work tasks of the goal with at least one version, and their file extension."""
+        rows = self._db.query(
+            "SELECT t.task_id FROM tasks t WHERE t.goal_id = ? AND t.kind = 'work'"
+            " AND EXISTS (SELECT 1 FROM executions e JOIN artifacts a"
+            "  ON a.execution_id = e.execution_id"
+            "  WHERE e.task_id = t.task_id AND e.status = 'success')"
+            " ORDER BY t.created_at, t.task_id",
+            (goal_id,),
+        )
+        return [(str(t), "json" if self._is_json(str(t)) else "md") for (t,) in rows]
 
     def _versions(self, task_id: str) -> list[Version]:
         owner = self._db.query(
