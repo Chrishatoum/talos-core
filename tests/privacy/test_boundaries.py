@@ -58,8 +58,13 @@ def test_only_the_dispatcher_calls_run() -> None:
         and node.func.attr == "run"
     }
     # The dispatcher runs providers; the gate workspace runs the system git (D-053, owner
-    # decision 5) with a fixed argument list and no shell.
-    assert callers == {SRC / "forge" / "dispatcher.py", SRC / "gate" / "workspace.py"}
+    # decision 5) with a fixed argument list and no shell; `talos serve` runs the scheduler,
+    # the outbox sender and its own event loop (D-059).
+    assert callers == {
+        SRC / "forge" / "dispatcher.py",
+        SRC / "gate" / "workspace.py",
+        SRC / "serve.py",
+    }
 
 
 def test_vault_cannot_deliver() -> None:
@@ -255,8 +260,10 @@ def test_delivery_route_imports_neither_atlas_nor_nexus(name: str) -> None:
     assert importers_of(package(name), ("talos.atlas", "talos.nexus")) == set()
 
 
-def test_nothing_in_the_application_starts_a_scheduler() -> None:
-    assert scheduler_builders([(path.name, tree) for path, tree in trees(SRC)]) == set()
+def test_only_talos_serve_starts_a_scheduler() -> None:
+    """D-033 held until Phase 7; D-059 makes `talos serve` the single place that builds one."""
+    builders = {path for path, tree in trees(SRC) if scheduler_builders([(path.name, tree)])}
+    assert builders == {SRC / "serve.py"}
 
 
 @pytest.mark.parametrize(

@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+from talos.command.setup import setup_telegram
 from talos.config import Installation, load_installation
 from talos.errors import ConfigError, LedgerError, StateError, TalosError
 from talos.forge.capacity import CapacityLimiter
@@ -25,6 +26,7 @@ from talos.nexus.review import retry_task
 from talos.nexus.status import task_status
 from talos.sentinel.authorizer import utc_now
 from talos.sentinel.registry import PolicyRegistry
+from talos.serve import read_health, run_serve
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 
@@ -75,6 +77,7 @@ def main(
             entry.add_argument("target", help=f"{group} id")
             entry.add_argument("--config", dest="path", help="config file (default: $TALOS_CONFIG)")
     _gate_parsers(commands)
+    _serve_parsers(commands)
     args = parser.parse_args(argv)
 
     path = args.path or (os.environ if env is None else env).get("TALOS_CONFIG")
@@ -93,6 +96,15 @@ def main(
             return _decide(installation, args.command, args.action, args.target)
         if args.command in ("draft", "review", "workspace", "disclosure"):
             return _gate(installation, args, registry)
+        if args.command == "serve":
+            return run_serve(installation, console=args.console, live=args.live_telegram)
+        if args.command == "health":
+            return _health(installation)
+        if args.command == "telegram":
+            return _telegram_setup(installation, replace=args.replace)
+    except ConfigError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2 if args.command == "serve" else 1
     except TalosError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
@@ -173,6 +185,45 @@ def _gate_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]
         *disclosure_entries,
     ):
         entry.add_argument("--config", dest="path", help="config file (default: $TALOS_CONFIG)")
+
+
+def _serve_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    serve = commands.add_parser("serve", help="run TALOS with simulated workers")
+    serve.add_argument(
+        "--console", action="store_true", help="type owner messages here (simulated Telegram)"
+    )
+    serve.add_argument(
+        "--live-telegram",
+        action="store_true",
+        help='connect to Telegram; needs transport = "bot-api" and your authorization',
+    )
+    health = commands.add_parser("health", help="whether talos serve is running and healthy")
+    telegram = commands.add_parser("telegram", help="Telegram credentials")
+    setup = telegram.add_subparsers(dest="action", required=True).add_parser(
+        "setup", help="store the bot token privately (hidden prompt; contacts nothing)"
+    )
+    setup.add_argument("--replace", action="store_true", help="overwrite an existing token file")
+    for entry in (serve, health, setup):
+        entry.add_argument("--config", dest="path", help="config file (default: $TALOS_CONFIG)")
+
+
+def _health(installation: Installation) -> int:
+    ok, fields = read_health(installation.roots.state, utc_now())
+    if not fields:
+        print("not running: no health file")
+        return 1
+    for key in sorted(fields):
+        print(f"{key} {fields[key]}")
+    print("healthy" if ok else "not healthy")
+    return 0 if ok else 1
+
+
+def _telegram_setup(installation: Installation, *, replace: bool) -> int:
+    result = setup_telegram(installation.roots.config, replace=replace)
+    print(f"wrote {result.token_file} (mode 0600); Telegram was not contacted")
+    print("Add this to your configuration; keep transport simulated until you authorize live use:")
+    print(result.config_block)
+    return 0
 
 
 def _gate(
