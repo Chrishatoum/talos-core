@@ -8,6 +8,8 @@ from talos.memory.records import timestamp
 from talos.sentinel.authorizer import Clock
 
 PausedBy = Literal["telegram", "local"]
+UpdateKind = Literal["message", "callback", "ignored"]
+Outcome = Literal["handled", "refused", "error", "ignored"]
 
 
 class MessagingStore:
@@ -36,3 +38,77 @@ class MessagingStore:
                     (timestamp(self._clock), by),
                 )
         return self.paused()
+
+    # -- update receipts and the polling offset -------------------------------------------
+
+    def next_offset(self) -> int:
+        """The offset to pass to Telegram: every update below it is confirmed."""
+        return int(
+            str(self._db.query("SELECT next_offset FROM telegram_state WHERE singleton = 1")[0][0])
+        )
+
+    def seen(self, update_id: int) -> bool:
+        return update_id < self.next_offset() or bool(
+            self._db.query("SELECT 1 FROM telegram_updates WHERE update_id = ?", (update_id,))
+        )
+
+    def record(
+        self, update_id: int, kind: UpdateKind, outcome: Outcome, reply_id: int | None
+    ) -> None:
+        self._db.execute(
+            "INSERT INTO telegram_updates (update_id, kind, outcome, reply_id, received_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (update_id, kind, outcome, reply_id, timestamp(self._clock)),
+        )
+
+    def advance(self, update_id: int) -> None:
+        """Confirm every update up to ``update_id``. Never moves backwards."""
+        self._db.execute(
+            "UPDATE telegram_state SET next_offset = max(next_offset, ?) WHERE singleton = 1",
+            (update_id + 1,),
+        )
+
+    # -- outbox ---------------------------------------------------------------------------
+
+    def enqueue(self, chat_id: int, template: str, params: str) -> int:
+        """Queue a structured reply; its text is rendered when it is delivered (D-064)."""
+        self._db.execute(
+            "INSERT INTO telegram_outbox (chat_id, template, params, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (chat_id, template, params, timestamp(self._clock)),
+        )
+        return int(str(self._db.query("SELECT last_insert_rowid()")[0][0]))
+
+    def pending(self, limit: int = 20) -> list[tuple[int, int, str, str, int]]:
+        """Undelivered rows in order: id, chat, template, parameters, attempts."""
+        return [
+            (int(str(a)), int(str(b)), str(c), str(d), int(str(e)))
+            for a, b, c, d, e in self._db.query(
+                "SELECT outbox_id, chat_id, template, params, attempts FROM telegram_outbox"
+                " WHERE sent_at IS NULL AND failed_at IS NULL ORDER BY outbox_id LIMIT ?",
+                (limit,),
+            )
+        ]
+
+    def mark_sent(self, outbox_id: int) -> None:
+        with self._db.transaction():
+            self._db.execute(
+                "UPDATE telegram_outbox SET sent_at = ?, attempts = attempts + 1"
+                " WHERE outbox_id = ? AND sent_at IS NULL",
+                (timestamp(self._clock), outbox_id),
+            )
+
+    def mark_attempt(self, outbox_id: int) -> None:
+        with self._db.transaction():
+            self._db.execute(
+                "UPDATE telegram_outbox SET attempts = attempts + 1 WHERE outbox_id = ?",
+                (outbox_id,),
+            )
+
+    def mark_failed(self, outbox_id: int) -> None:
+        with self._db.transaction():
+            self._db.execute(
+                "UPDATE telegram_outbox SET failed_at = ?, attempts = attempts + 1"
+                " WHERE outbox_id = ? AND sent_at IS NULL",
+                (timestamp(self._clock), outbox_id),
+            )
