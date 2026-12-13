@@ -290,3 +290,110 @@ def _request(row: tuple[object, ...]) -> ReviewRequest:
         expires_at=str(expires),
         state=state,  # type: ignore[arg-type]
     )
+
+
+class DisclosureRow(StrictModel):
+    request_id: str
+    task_id: str
+    destination_id: str
+    purpose: str
+    presentation_digest: str
+    grant_expires_at: str
+    expires_at: str
+    state: RequestState
+
+
+class DisclosureItem(StrictModel):
+    position: int
+    digest: str
+    label: ContentLabel
+    needs: Literal["none", "standing", "exact"]
+
+
+_DISCLOSURE = (
+    "request_id, task_id, destination_id, purpose, presentation_digest, grant_expires_at,"
+    " expires_at, state"
+)
+
+
+class DisclosureStore:
+    """Presented disclosures and their decisions (D-056). Draft decisions live in
+    ``review_requests``; nothing here touches acceptance, and nothing there issues a grant."""
+
+    def __init__(self, database: Database, clock: Clock) -> None:
+        self._db = database
+        self._clock = clock
+
+    def open(
+        self,
+        row: DisclosureRow,
+        items: tuple[DisclosureItem, ...],
+    ) -> None:
+        """Record a presentation; any open one for the task is superseded."""
+        now = timestamp(self._clock)
+        with self._db.transaction():
+            self._db.execute(
+                "UPDATE disclosure_requests SET state = 'superseded', decided_at = ?"
+                " WHERE task_id = ? AND state = 'open'",
+                (now, row.task_id),
+            )
+            self._db.execute(
+                "INSERT INTO disclosure_requests (" + _DISCLOSURE + ", presented_at)"  # noqa: S608
+                " VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)",
+                (
+                    row.request_id,
+                    row.task_id,
+                    row.destination_id,
+                    row.purpose,
+                    row.presentation_digest,
+                    row.grant_expires_at,
+                    row.expires_at,
+                    now,
+                ),
+            )
+            for item in items:
+                level, domains, categories = label_columns(item.label)
+                self._db.execute(
+                    "INSERT INTO disclosure_request_items (request_id, position, digest,"
+                    " classification, domains, categories, needs) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (row.request_id, item.position, item.digest, level, domains, categories,
+                     item.needs),
+                )  # fmt: skip
+
+    def load(self, request_id: str) -> DisclosureRow:
+        rows = self._db.query(
+            "SELECT " + _DISCLOSURE + " FROM disclosure_requests WHERE request_id = ?",  # noqa: S608
+            (request_id,),
+        )
+        if not rows:
+            raise ConflictError("there is no such disclosure request")
+        names = _DISCLOSURE.replace(" ", "").split(",")
+        return DisclosureRow.model_validate(
+            {n: str(v) for n, v in zip(names, rows[0], strict=True)}
+        )
+
+    def close(self, request_id: str, state: Literal["expired", "superseded"]) -> None:
+        """Mark an open request expired or stale; committed on its own."""
+        with self._db.transaction():
+            self._db.execute(
+                "UPDATE disclosure_requests SET state = ?, decided_at = ?"
+                " WHERE request_id = ? AND state = 'open'",
+                (state, timestamp(self._clock), request_id),
+            )
+
+    def decide(self, request_id: str, state: Literal["approved", "rejected"], owner: str) -> None:
+        """Joins the caller's transaction; refuses a request that is no longer open."""
+        with self._db.transaction():
+            changed = self._db.execute(
+                "UPDATE disclosure_requests SET state = ?, decided_at = ?, decided_by = ?"
+                " WHERE request_id = ? AND state = 'open'",
+                (state, timestamp(self._clock), owner, request_id),
+            )
+            if changed == 0:
+                raise ConflictError("the disclosure request is no longer open")
+
+    def link(self, request_id: str, grant_id: str) -> None:
+        self._db.execute(
+            "INSERT INTO disclosure_grants (request_id, grant_id) VALUES (?, ?)",
+            (request_id, grant_id),
+        )

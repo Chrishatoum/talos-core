@@ -48,3 +48,7 @@ class PlanError(TalosError):
 class WorkspaceError(TalosError):
     """The draft workspace or its Git checkpoints refused or failed. Messages carry no draft
     text."""
+
+
+class PolicyError(TalosError):
+    """No grant can make this disclosure allowed. Messages name the rule, never content."""

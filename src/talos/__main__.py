@@ -24,6 +24,7 @@ from talos.models import Classification
 from talos.nexus.review import retry_task
 from talos.nexus.status import task_status
 from talos.sentinel.authorizer import utc_now
+from talos.sentinel.registry import PolicyRegistry
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 
@@ -33,7 +34,10 @@ def main(
     *,
     env: Mapping[str, str] | None = None,
     package_dir: Path = _PACKAGE_DIR,
+    registry: PolicyRegistry | None = None,
 ) -> int:
+    """``registry`` names the destinations disclosure commands judge against. The
+    configuration has none until live providers are enabled, so disclosure commands refuse."""
     parser = argparse.ArgumentParser(prog="python -m talos", description="TALOS")
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check-config", help="validate configuration and storage roots")
@@ -87,8 +91,8 @@ def main(
             return _revoke_all(installation)
         if args.command in ("task", "goal", "destination"):
             return _decide(installation, args.command, args.action, args.target)
-        if args.command in ("draft", "review", "workspace"):
-            return _gate(installation, args)
+        if args.command in ("draft", "review", "workspace", "disclosure"):
+            return _gate(installation, args, registry)
     except TalosError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
@@ -128,6 +132,19 @@ def _gate_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]
         action="store_true",
         help="approve although the review failed, was inconclusive or incomplete",
     )
+    disclosure = commands.add_parser(
+        "disclosure", help="approve sending data to a destination; stop TALOS first"
+    )
+    disclosure_actions = disclosure.add_subparsers(dest="action", required=True)
+    shown = disclosure_actions.add_parser("show", help="exactly what would be sent, and grants")
+    shown.add_argument("target", help="task id")
+    shown.add_argument("--grant-hours", type=int, default=24, help="1 to 720, default 24")
+    disclosure_entries = [shown]
+    for name in ("approve", "reject"):
+        entry = disclosure_actions.add_parser(name)
+        entry.add_argument("request", help="disclosure request id")
+        entry.add_argument("code", help="confirmation code")
+        disclosure_entries.append(entry)
     review = commands.add_parser("review", help="what waits for you; stop TALOS first")
     inbox = review.add_subparsers(dest="action", required=True).add_parser("inbox")
     space = commands.add_parser("workspace", help="Git checkpoints per goal; stop TALOS first")
@@ -141,11 +158,23 @@ def _gate_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]
         entry = space_actions.add_parser(name, help=text)
         entry.add_argument("target", help="goal id")
         goal_entries.append(entry)
-    for entry in (show, diff, checkout, imported, approve, reject, inbox, *goal_entries):
+    for entry in (
+        show,
+        diff,
+        checkout,
+        imported,
+        approve,
+        reject,
+        inbox,
+        *goal_entries,
+        *disclosure_entries,
+    ):
         entry.add_argument("--config", dest="path", help="config file (default: $TALOS_CONFIG)")
 
 
-def _gate(installation: Installation, args: argparse.Namespace) -> int:
+def _gate(
+    installation: Installation, args: argparse.Namespace, registry: PolicyRegistry | None
+) -> int:
     owner = installation.config.owner_id
     if owner is None:
         raise ConfigError("gate commands need owner_id in the configuration")
@@ -155,7 +184,19 @@ def _gate(installation: Installation, args: argparse.Namespace) -> int:
         space = Workspace(
             installation.roots.state / "workspace", None if git is None else GitRunner(git)
         )
-        gate = GateService(memory, utc_now, owner, space)
+        gate = GateService(memory, utc_now, owner, space, registry)
+        if args.command == "disclosure":
+            if args.action == "show":
+                print(gate.show_disclosure(args.target, args.grant_hours))
+            elif args.action == "approve":
+                issued = gate.approve_disclosure(args.request, args.code)
+                print(f"approved {args.request}: issued {len(issued)} grants")
+                for grant_id in issued:
+                    print(f"grant {grant_id}")
+            else:
+                gate.reject_disclosure(args.request, args.code)
+                print(f"rejected {args.request}: the task keeps waiting")
+            return 0
         if args.command == "workspace":
             if args.action == "authorize":
                 gate.authorize(args.target)

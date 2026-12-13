@@ -14,6 +14,7 @@ from typing import Literal
 
 from talos.council.checks import MAX_DRAFT_BYTES, decode_checks
 from talos.errors import ConflictError, StateError, WorkspaceError
+from talos.gate.disclosure import DisclosureGate
 from talos.gate.display import sanitize, version_diff
 from talos.gate.requests import OVERRIDDEN, WAITING_FOR_OWNER
 from talos.gate.workspace import GitRunner, Workspace
@@ -24,6 +25,7 @@ from talos.memory.scheduling import SchedulingStore
 from talos.models import Classification, ContentLabel, StrictModel
 from talos.nexus.status import task_status
 from talos.sentinel.authorizer import Clock
+from talos.sentinel.registry import PolicyRegistry
 
 
 class InboxEntry(StrictModel):
@@ -45,9 +47,15 @@ class Version(StrictModel):
 
 class GateService:
     def __init__(
-        self, memory: Memory, clock: Clock, owner_id: str, workspace: Workspace | None = None
+        self,
+        memory: Memory,
+        clock: Clock,
+        owner_id: str,
+        workspace: Workspace | None = None,
+        registry: PolicyRegistry | None = None,
     ) -> None:
         self._memory = memory
+        self._disclosure = DisclosureGate(memory, clock, owner_id, registry, self._owns_task)
         self._workspace = workspace
         self._db = memory.database
         self._content = memory.content
@@ -137,6 +145,17 @@ class GateService:
 
     def reject(self, request_id: str, code: str) -> None:
         self._approvals.reject(request_id, code, self._owner)
+
+    # -- disclosures ----------------------------------------------------------------------
+
+    def show_disclosure(self, task_id: str, grant_hours: int = 24) -> str:
+        return self._disclosure.show(task_id, grant_hours)
+
+    def approve_disclosure(self, request_id: str, code: str) -> tuple[str, ...]:
+        return self._disclosure.approve(request_id, code)
+
+    def reject_disclosure(self, request_id: str, code: str) -> None:
+        self._disclosure.reject(request_id, code)
 
     # -- workspace ------------------------------------------------------------------------
 
@@ -340,6 +359,15 @@ class GateService:
         if git is None:
             raise WorkspaceError("git was not found: checkpoints are unavailable")
         return git
+
+    def _owns_task(self, task_id: str) -> None:
+        owner = self._db.query(
+            "SELECT g.owner_id FROM tasks t JOIN goals g ON g.goal_id = t.goal_id"
+            " WHERE t.task_id = ?",
+            (task_id,),
+        )
+        if not owner or str(owner[0][0]) != self._owner:
+            raise ConflictError("there is no such task of yours")
 
     def _own_goal(self, goal_id: str) -> None:
         owner = self._db.query("SELECT owner_id FROM goals WHERE goal_id = ?", (goal_id,))
