@@ -11,6 +11,7 @@ from talos.council.criteria import criterion_ids
 from talos.council.decisions import Next, after_checks, after_reply
 from talos.council.levels import ReviewLevel
 from talos.council.verdict import Outcome, parse_verdict
+from talos.errors import StateError
 from talos.memory.scheduling import SchedulingStore
 from talos.memory.verification import Draft, EndedReview, VerificationStore
 
@@ -38,11 +39,15 @@ class ReviewStep:
         ):
             store.damaged(draft.task_id)
             return
-        spec = (
-            None
-            if draft.checks_digest is None
-            else decode_checks(content.read(draft.checks_digest))
-        )
+        try:
+            spec = (
+                None
+                if draft.checks_digest is None
+                else decode_checks(content.read(draft.checks_digest))
+            )
+        except StateError:
+            store.damaged(draft.task_id)  # an unreadable specification stops only this task
+            return
         passed = run_checks(spec, content.read(draft.digest))
         step = after_checks(draft.level, passed, draft.round, draft.budget)
         if step is Next.ACCEPT:

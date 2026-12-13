@@ -171,7 +171,7 @@ The owner approved the Phase 5 plan and kept the corrections reviewer as a contr
 | D-049 | Recording a review reply or a check result and applying its resulting state change (acceptance, owner wait, revision) happen in one transaction. | A crash must never strand a recorded failure without its revision. |
 | D-050 | Review attempts record references to the exact drafts they receive: the reviewed draft and every input draft sent. | The disclosure history is complete even for attempts that produce no writer draft. |
 
-## Implementation choices made during Phase 5 (awaiting review)
+## Implementation choices made during Phase 5 (I-057, I-059, I-060 approved by the owner 2026-12-13; the rest awaiting sign-off)
 
 | ID | Choice | Rationale |
 |---|---|---|
@@ -191,3 +191,5 @@ The owner approved the Phase 5 plan and kept the corrections reviewer as a contr
 | I-058 | `task abandon` also ends a draft waiting for the owner's decision (`review_failed`, `review_inconclusive`, `review_incomplete`) and cancels its dependents. | Every owner wait needs a way out. |
 | I-059 | A checked or reviewed task may plan at most 8 attempts, so both automatic rounds fit under the ceiling of 10. | Otherwise a generous budget silently disables revisions. |
 | I-060 | A writer whose review task waits on the owner reads "Under review: <reason>" (`awaiting_approval`, `policy_blocked`, `input_too_large`, `content_damaged`). | The owner must see that the review needs them. |
+| I-061 | Owner fix: the latest revision of a task is the one that revised its highest attempt number, never the latest timestamp. | Attempts only grow, so a clock adjustment cannot select an older draft or older corrections. |
+| I-062 | Owner fix: a stored check specification that cannot be decoded ends only its own task as `review_incomplete`, like a damaged draft (I-051); the scheduler continues. | One damaged specification must never stop the whole scheduler. |

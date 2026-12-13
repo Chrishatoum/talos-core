@@ -500,11 +500,14 @@ class VerificationStore:
 
     def revision_sources(self, task_id: str) -> tuple[str, str | None, str] | None:
         """The previous draft, the corrections digest (``None`` after failed checks) and the
-        verification of the task's latest revision, or ``None`` if it was never revised."""
+        verification of the task's latest revision, or ``None`` if it was never revised.
+        The latest is the one that revised the highest attempt: attempts only grow, so a clock
+        adjustment can never select an older draft or older corrections."""
         rows = self._db.query(
             "SELECT v.execution_id, v.corrections_digest, v.verification_id"
             " FROM revisions r JOIN verifications v ON v.verification_id = r.verification_id"
-            " WHERE r.task_id = ? ORDER BY r.started_at DESC, v.round DESC LIMIT 1",
+            " JOIN executions e ON e.execution_id = v.execution_id"
+            " WHERE r.task_id = ? ORDER BY e.attempt DESC LIMIT 1",
             (task_id,),
         )
         if not rows:

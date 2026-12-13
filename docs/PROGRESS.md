@@ -550,11 +550,20 @@ results and reviewer-text privacy held. Fixed, each with a test that failed firs
 - **Important:** a writer read "Under review" while its review waited for the owner; it now
   names the reason (I-060).
 
-**Deferred minors:** the no-reply settle path skips the version check (unreachable today);
-the latest revision is picked by timestamp; an undecodable check spec stops the cycle
-instead of one task; the heading check matches by prefix, including inside code blocks;
-status wording for an owner revision at round 0 and for a checks-only failure; a
+**Deferred minors (to Phase 6, owner decision 2026-12-13):** the no-reply settle path skips
+the version check (unreachable today); the heading check matches by prefix, including inside
+code blocks; status wording for an owner revision at round 0 and for a checks-only failure; a
 damaged-draft writer can be abandoned but not re-checked.
+
+### Owner review (2026-12-13, `8620d9a`): merge held for two fixes
+The owner approved the eight-attempt cap (I-059), explicit owner retry after a cancel (I-057)
+and the blocked-review status (I-060), and asked for two fixes, each now with a regression
+test that failed first:
+1. **Revision ordering** is by the revised draft's attempt number, which only grows; a clock
+   adjustment can no longer select an older draft or corrections (I-061,
+   `test_latest_revision_is_chosen_by_attempt_not_by_clock`).
+2. **A malformed check specification** ends only its own task as `review_incomplete`; the
+   scheduler continues (I-062, `test_malformed_check_spec_stops_only_its_own_task`).
 
 ### Test results (2026-12-12, macOS, fresh clone of `a9ff4e7`, empty uv cache)
 | Command | Result |
@@ -576,7 +585,7 @@ spending a round, reviewer corrections written to a log, and corrections obeyed 
 instruction. The four final-review fixes each had tests that failed before the fix.
 
 ### Rulings and choices awaiting review
-I-045 to I-060 in DECISIONS.md.
+I-045 to I-062 in DECISIONS.md (I-057, I-059 and I-060 approved).
 
 ### Deferred issues
 The minors above; Ubuntu untested; `independent_and_owner` cannot finish before Phase 6
