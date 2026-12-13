@@ -54,6 +54,10 @@ class Config(StrictModel):
     domains: NameSet = Field(description="Registered domains. Unlisted domains are denied.")
     categories: NameSet = Field(description="Registered categories. Unlisted ones are denied.")
     storage: StorageConfig
+    owner_id: Name | None = Field(
+        default=None,
+        description="The owner who decides drafts and disclosures. Gate commands need it.",
+    )
 
 
 @dataclass(frozen=True)
