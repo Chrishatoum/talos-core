@@ -18,14 +18,14 @@ DIGEST = "0123456789abcdef" * 4
 
 
 def test_constants_match_the_owner_decisions() -> None:
-    assert REQUEST_TTL == timedelta(hours=24)
+    assert timedelta(hours=24) == REQUEST_TTL
     assert (DEFAULT_GRANT_HOURS, MAX_GRANT_HOURS) == (24, 720)
-    assert WAITING_FOR_OWNER == {
+    assert {
         "awaiting_owner",
         "review_failed",
         "review_inconclusive",
         "review_incomplete",
-    }
+    } == WAITING_FOR_OWNER
 
 
 def test_code_is_twelve_hex_and_matching_is_exact() -> None:
