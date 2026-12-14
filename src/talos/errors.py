@@ -43,3 +43,16 @@ class ConflictError(StateError):
 
 class PlanError(TalosError):
     """A plan was refused. Messages name the problem, never keys or content."""
+
+
+class WorkspaceError(TalosError):
+    """The draft workspace or its Git checkpoints refused or failed. Messages carry no draft
+    text."""
+
+
+class PolicyError(TalosError):
+    """No grant can make this disclosure allowed. Messages name the rule, never content."""
+
+
+class SubmissionError(TalosError):
+    """A submission was refused. Messages are fixed and never quote the submitted text."""

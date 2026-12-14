@@ -212,3 +212,99 @@ def test_goal_cancel_during_review_ends_writer_incomplete_without_revision(
     ) == [("draft_ready", "review_incomplete", 0)]
     assert db.query("SELECT state FROM tasks WHERE kind = 'review'") == [("cancelled",)]
     assert db.query("SELECT count(*) FROM revisions") == [(0,)]
+
+
+def _decide(world: MemoryWorld, task: str, how: str) -> None:
+    from talos.memory.approvals import ApprovalStore
+
+    store = ApprovalStore(world.database, world.content, world.clock)
+    request = store.present(task)
+    if how == "reject":
+        store.reject(request.request_id, request.code, "owner")
+    else:
+        store.approve(request.request_id, request.code, "owner", override_review=how == "override")
+
+
+def _owner_edit(world: MemoryWorld, level: ReviewLevel, review: bytes | None) -> str:
+    from tests.scheduling_world import owner_version
+
+    task = writer(world, level, checks=StructureChecks(max_bytes=100))
+    finish_with_draft(world, task)
+    advance(world)
+    if level is L.INDEPENDENT:
+        finish_with_draft(world, the_review(world), answer("pass"), vendor="c")
+        advance(world)
+    owner_version(world, task, b"my edit")
+    if review is not None:
+        advance(world)
+        if review:
+            from tests.unit.test_review_step import review_task
+
+            finish_with_draft(world, review_task(world), review, vendor="c")
+            advance(world)
+    return task
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        ("verified_approved", "Verified · approved by you"),
+        ("overridden", "Approved by you · review overridden"),
+        ("checks_approved", "Approved by you · not verified"),
+        ("rejected", "Rejected by you: your decision"),
+        ("edit_checking", "Your edit · checking"),
+        ("edit_under_review", "Your edit · under review"),
+        ("edit_awaiting", "Your edit · awaiting your approval"),
+    ],
+)
+def test_owner_decision_statuses(world: MemoryWorld, scenario: str, expected: str) -> None:
+    if scenario == "verified_approved":
+        task = reviewed(world, L.INDEPENDENT_AND_OWNER, answer("pass"))
+        _decide(world, task, "approve")
+    elif scenario == "overridden":
+        task = reviewed(world, L.INDEPENDENT, answer("inconclusive", "unclear"))
+        _decide(world, task, "override")
+    elif scenario == "checks_approved":
+        task = _owner_edit(world, L.CHECKS, b"")
+        _decide(world, task, "approve")
+    elif scenario == "rejected":
+        task = reviewed(world, L.INDEPENDENT_AND_OWNER, answer("pass"))
+        _decide(world, task, "reject")
+    elif scenario == "edit_checking":
+        task = _owner_edit(world, L.CHECKS, None)
+    elif scenario == "edit_under_review":
+        task = _owner_edit(world, L.INDEPENDENT, b"")
+    else:
+        task = _owner_edit(world, L.INDEPENDENT, answer("pass"))
+    assert status(world, task) == expected
+
+
+def test_retry_after_rejection_starts_one_owner_revision(world: MemoryWorld) -> None:
+    task = reviewed(world, L.INDEPENDENT_AND_OWNER, answer("pass"))
+    rejected = world.database.query(
+        "SELECT execution_id FROM executions WHERE task_id = ? ORDER BY attempt DESC LIMIT 1",
+        (task,),
+    )[0][0]
+    _decide(world, task, "reject")
+    scheduling, verification = stores(world)
+    retry_task(scheduling, verification, task)
+    assert world.database.query(
+        "SELECT state, revision_round, acceptance FROM tasks WHERE task_id = ?", (task,)
+    ) == [("pending", 0, "drafting")]
+    assert world.database.query(
+        "SELECT started_by, round FROM revisions WHERE task_id = ?", (task,)
+    ) == [("owner", None)]
+    assert verification.revision_sources(task) == (
+        rejected,
+        None,
+        world.database.query(
+            "SELECT verification_id FROM verifications WHERE execution_id = ?", (rejected,)
+        )[0][0],
+    )
+
+
+def test_retry_of_an_unrejected_awaiting_draft_is_refused(world: MemoryWorld) -> None:
+    task = reviewed(world, L.INDEPENDENT_AND_OWNER, answer("pass"))
+    scheduling, verification = stores(world)
+    with pytest.raises(ConflictError):
+        retry_task(scheduling, verification, task)

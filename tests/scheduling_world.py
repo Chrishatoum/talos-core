@@ -8,6 +8,7 @@ from talos.council.levels import ReviewLevel
 from talos.forge.contract import ProviderStatus
 from talos.forge.journal import AttemptOutcome, AttemptSource
 from talos.memory.plans import PlanStore
+from talos.memory.records import label_from
 from talos.models import Classification, ContentItem, ContentLabel
 from talos.sentinel.policy import Decision, ReasonCode
 from tests.builders import REGISTRY, label
@@ -99,3 +100,20 @@ def start_attempt(world: MemoryWorld, task_id: str) -> str:
     started = world.journal.begin(task_id, "fake-local", lambda: decision)
     assert started.execution_id is not None
     return started.execution_id
+
+
+def owner_version(world: MemoryWorld, task_id: str, data: bytes) -> str:
+    """Record ``data`` as an owner version of ``task_id``, edited from its current version,
+    through the store the import uses (D-052), with the base version's label."""
+    from talos.memory.approvals import ApprovalStore
+
+    base, level, domains, categories = world.database.query(
+        "SELECT e.execution_id, a.classification, a.domains, a.categories"
+        " FROM executions e JOIN artifacts a ON a.execution_id = e.execution_id"
+        " WHERE e.task_id = ? AND e.status = 'success' ORDER BY e.attempt DESC LIMIT 1",
+        (task_id,),
+    )[0]
+    store = ApprovalStore(world.database, world.content, world.clock)
+    return store.record_owner_version(
+        task_id, str(base), data, label_from(level, domains, categories)
+    )

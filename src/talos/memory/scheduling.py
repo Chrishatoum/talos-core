@@ -11,6 +11,7 @@ from typing import Literal
 
 from talos.council.levels import ReviewLevel
 from talos.errors import ConflictError, StateError
+from talos.memory.approvals import supersede_requests
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
 from talos.memory.records import TaskState, label_from, parse_time, timestamp
@@ -77,6 +78,13 @@ class TaskFacts(StrictModel):
     revision_round: int = 0
     reviewer_waiting: WaitReason | None = None
     """For a writer under review: why its review task waits, if it does."""
+    owner_version: bool = False
+    """The current version is the owner's edit (D-052)."""
+    owner_decision: Literal["approved", "overridden", "rejected"] | None = None
+    """The owner's decision on the current version; ``overridden`` is an approval that
+    overrode a failed, inconclusive or incomplete review (F2)."""
+    verified: bool = False
+    """An independent review of the current version passed."""
 
 
 class DestinationState(StrictModel):
@@ -146,6 +154,7 @@ class SchedulingStore:
             (task_id,),
         )
         reviewer_waiting = waiting[0][0] if waiting else None
+        owner_version, decision, verified = self._current_version(task_id)
         dependencies = tuple(
             (str(d), _state(s))
             for d, s in self._db.query(
@@ -190,9 +199,52 @@ class SchedulingStore:
                 reviewer_waiting=None
                 if reviewer_waiting is None
                 else WaitReason(str(reviewer_waiting)),
+                owner_version=owner_version,
+                owner_decision=decision,
+                verified=verified,
             )
         except ValueError:
             raise StateError("a stored task is invalid") from None
+
+    def _current_version(
+        self, task_id: str
+    ) -> tuple[bool, Literal["approved", "overridden", "rejected"] | None, bool]:
+        """Who wrote the current version, the owner's decision on it and whether an
+        independent review of it passed. Decisions are read without timestamps: an approval
+        outranks an earlier rejection of the same version."""
+        rows = self._db.query(
+            "SELECT e.execution_id, e.origin FROM executions e"
+            " JOIN artifacts a ON a.execution_id = e.execution_id"
+            " WHERE e.task_id = ? AND e.status = 'success' ORDER BY e.attempt DESC LIMIT 1",
+            (task_id,),
+        )
+        if not rows:
+            return False, None, False
+        execution, origin = rows[0]
+        decisions = {
+            (str(state), override is not None)
+            for state, override in self._db.query(
+                "SELECT state, override_reason FROM review_requests"
+                " WHERE execution_id = ? AND state IN ('approved', 'rejected')",
+                (str(execution),),
+            )
+        }
+        decision: Literal["approved", "overridden", "rejected"] | None = None
+        if ("approved", True) in decisions:
+            decision = "overridden"
+        elif ("approved", False) in decisions:
+            decision = "approved"
+        elif decisions:
+            decision = "rejected"
+        verified = bool(
+            self._db.query(
+                "SELECT 1 FROM verifications WHERE execution_id = ? AND verdict = 'pass'"
+                " AND checks <> 'failed' AND invalidated_at IS NULL"
+                " AND level IN ('independent', 'independent_and_owner')",
+                (str(execution),),
+            )
+        )
+        return origin == "owner", decision, verified
 
     def _draft(self, source: str) -> tuple[object, ...] | None:
         rows = self._db.query(
@@ -228,7 +280,8 @@ class SchedulingStore:
 
     def last_destination(self, task_id: str) -> str | None:
         rows = self._db.query(
-            "SELECT destination_id FROM executions WHERE task_id = ? ORDER BY attempt DESC LIMIT 1",
+            "SELECT destination_id FROM executions WHERE task_id = ? AND decision_id IS NOT NULL"
+            " ORDER BY attempt DESC LIMIT 1",
             (task_id,),
         )
         return str(rows[0][0]) if rows else None
@@ -391,6 +444,7 @@ class SchedulingStore:
             elif state in _UNFINISHED:
                 self._cancel_one(task_id, state, cancelled, cancelling)
             self._cascade(task_id, cancelled, cancelling)
+            supersede_requests(self._db, task_id, timestamp(self._clock))
             return CancelOutcome(tuple(cancelled), tuple(cancelling))
 
     def cancel_goal(self, goal_id: str) -> CancelOutcome:
@@ -430,6 +484,8 @@ class SchedulingStore:
                     "UPDATE tasks SET cancel_requested_at = ? WHERE task_id = ?",
                     (timestamp(self._clock), str(task)),
                 )
+            for (task,) in rows:
+                supersede_requests(self._db, str(task), timestamp(self._clock))
             return CancelOutcome(tuple(cancelled), tuple(cancelling))
 
     def settle_cancelled(self, task_id: str) -> None:
@@ -493,6 +549,7 @@ class SchedulingStore:
                 )
             self._end(task_id, "abandoned")
             self._event(task_id, "abandoned")
+            supersede_requests(self._db, task_id, timestamp(self._clock))
             cancelled: list[str] = []
             cancelling: list[str] = []
             self._cascade(task_id, cancelled, cancelling)

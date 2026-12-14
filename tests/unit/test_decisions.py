@@ -47,3 +47,17 @@ def test_after_reply_table(
     level: ReviewLevel, outcome: Outcome | None, round_: int, budget: int, expected: Next
 ) -> None:
     assert after_reply(level, outcome, round_, budget) is expected
+
+
+@pytest.mark.parametrize("level", list(ReviewLevel))
+def test_owner_versions_never_revise_and_never_accept(level: ReviewLevel) -> None:
+    for passed in (True, False):
+        step = after_checks(level, passed, 0, 1, owner_version=True)
+        assert step not in (Next.REVISE, Next.ACCEPT)
+    assert after_checks(level, False, 0, 1, owner_version=True) in (
+        Next.REVIEW_FAILED,
+        Next.AWAIT_OWNER,
+    )
+    assert after_reply(level, Outcome.FAIL, 0, 1, owner_version=True) is Next.REVIEW_FAILED
+    assert after_reply(level, Outcome.PASS, 0, 1, owner_version=True) is Next.AWAIT_OWNER
+    assert after_reply(level, None, 0, 1, owner_version=True) is Next.REVIEW_INCOMPLETE

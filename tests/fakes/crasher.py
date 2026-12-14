@@ -34,6 +34,14 @@ REVIEW_POINTS = (
     "verdict-before-commit",
     "verdict-after-commit",
 )
+GATE_APPROVAL_POINTS = (
+    "approval-before-commit",
+    "approval-after-commit",
+)
+GATE_IMPORT_POINTS = (
+    "import-before-commit",
+    "import-after-commit",
+)
 FAILING_VERDICT = (
     b'{"verdict":"fail","criteria":[{"id":"c1","result":"fail"}],"corrections":"fix c1"}'
 )
@@ -122,6 +130,57 @@ def scheduler_main(base: Path, point: str) -> None:
         os._exit(CRASHED)
 
 
+def gate_main(base: Path, point: str) -> None:
+    """Crash around an approval or owner-import commit; synthetic gate data only."""
+    from talos.gate.service import GateService
+    from talos.gate.workspace import Workspace
+    from talos.memory.approvals import ApprovalStore
+    from talos.memory.recovery import Memory
+    from tests.memory_world import build_world
+    from tests.scheduling_world import finish_with_draft, planned, store_plan
+
+    layout = make_layout(base)
+    world = build_world(layout.state)
+    ids = store_plan(world, planned("w"))
+    task_id = ids["w"]
+    finish_with_draft(world, task_id, b"synthetic gate draft")
+    memory = Memory(world.database, world.content, world.records, world.grants, world.journal)
+    gate = GateService(memory, world.clock, "owner", Workspace(layout.state / "workspace", None))
+    approvals = ApprovalStore(world.database, world.content, world.clock)
+
+    if point in GATE_APPROVAL_POINTS:
+        with world.database.transaction():
+            world.database.execute(
+                "UPDATE tasks SET state='draft_ready', acceptance='awaiting_owner' WHERE task_id=?",
+                (task_id,),
+            )
+        request = approvals.present(task_id)
+    else:
+        gate.checkout(task_id)
+        goal_id = str(
+            world.database.query("SELECT goal_id FROM tasks WHERE task_id=?", (task_id,))[0][0]
+        )
+        draft = layout.state / "workspace" / goal_id / f"{task_id}.md"
+        draft.write_bytes(b"the owner's synthetic edit")
+
+    original_commit: Any = vars(Database)["_commit"]
+    commits = {"count": 0}
+
+    def commit(self: Database, connection: Any) -> None:
+        commits["count"] += 1
+        if point.endswith("before-commit") and commits["count"] == 1:
+            os._exit(CRASHED)
+        original_commit(self, connection)
+        if point.endswith("after-commit") and commits["count"] == 1:
+            os._exit(CRASHED)
+
+    Database._commit = commit  # type: ignore[method-assign]
+    if point in GATE_APPROVAL_POINTS:
+        approvals.approve(request.request_id, request.code, "owner")
+    else:
+        gate.import_draft(task_id)
+
+
 def main(base: Path, point: str) -> None:
     layout = make_layout(base)
 
@@ -162,7 +221,9 @@ def main(base: Path, point: str) -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[2] in SCHEDULER_POINTS:
+    if sys.argv[2] in GATE_APPROVAL_POINTS or sys.argv[2] in GATE_IMPORT_POINTS:
+        gate_main(Path(sys.argv[1]), sys.argv[2])
+    elif sys.argv[2] in SCHEDULER_POINTS:
         scheduler_main(Path(sys.argv[1]), sys.argv[2])
     elif sys.argv[2] in REVIEW_POINTS:
         review_main(Path(sys.argv[1]), sys.argv[2])

@@ -57,7 +57,14 @@ def test_only_the_dispatcher_calls_run() -> None:
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "run"
     }
-    assert callers == {SRC / "forge" / "dispatcher.py"}
+    # The dispatcher runs providers; the gate workspace runs the system git (D-053, owner
+    # decision 5) with a fixed argument list and no shell; `talos serve` runs the scheduler,
+    # the outbox sender and its own event loop (D-059).
+    assert callers == {
+        SRC / "forge" / "dispatcher.py",
+        SRC / "gate" / "workspace.py",
+        SRC / "serve.py",
+    }
 
 
 def test_vault_cannot_deliver() -> None:
@@ -108,7 +115,7 @@ def using(sources: Sources, wanted: Callable[[str], bool], allowed: set[str]) ->
 
 
 def subprocess_importers(sources: Sources) -> set[str]:
-    allowed = {"supervisor.py", "executor.py"}
+    allowed = {"supervisor.py", "executor.py", "workspace.py"}  # workspace.py: Git (D-053)
     return {n for n, t in sources if n not in allowed and "subprocess" in imports(t)}
 
 
@@ -253,8 +260,10 @@ def test_delivery_route_imports_neither_atlas_nor_nexus(name: str) -> None:
     assert importers_of(package(name), ("talos.atlas", "talos.nexus")) == set()
 
 
-def test_nothing_in_the_application_starts_a_scheduler() -> None:
-    assert scheduler_builders([(path.name, tree) for path, tree in trees(SRC)]) == set()
+def test_only_talos_serve_starts_a_scheduler() -> None:
+    """D-033 held until Phase 7; D-059 makes `talos serve` the single place that builds one."""
+    builders = {path for path, tree in trees(SRC) if scheduler_builders([(path.name, tree)])}
+    assert builders == {SRC / "serve.py"}
 
 
 @pytest.mark.parametrize(
@@ -293,8 +302,37 @@ def test_delivery_route_does_not_import_council(name: str) -> None:
     assert importers_of(package(name), ("talos.council",)) == set()
 
 
+@pytest.mark.parametrize("name", ["sentinel", "forge", "council"])
+def test_gate_is_not_imported_by_delivery_or_review(name: str) -> None:
+    assert importers_of(package(name), ("talos.gate",)) == set()
+
+
+def test_memory_does_not_import_gate() -> None:
+    assert importers_of(package("memory"), ("talos.gate",)) == set()
+
+
 @pytest.mark.parametrize(
     "source", ["from talos.memory.records import Records", "import talos.nexus.router"]
 )
 def test_council_rule_detects_a_violation(source: str) -> None:
     assert council_violations([("levels.py", ast.parse(source))]) == {"levels.py"}
+
+
+def test_only_the_bot_api_transport_imports_telegram() -> None:
+    """Phase 7: python-telegram-bot is an HTTP client behind one adapter (D-063)."""
+    sources = [(path.name, tree) for path, tree in trees(SRC)]
+    assert importers_of(sources, ("telegram",)) == {"botapi.py"}
+
+
+def test_the_test_guard_still_refuses_network_sockets() -> None:
+    import socket
+
+    import pytest
+
+    for family in (socket.AF_INET, socket.AF_INET6):
+        connection = socket.socket(family, socket.SOCK_STREAM)
+        try:
+            with pytest.raises(RuntimeError, match="network access is disabled"):
+                connection.connect(("127.0.0.1", 9) if family == socket.AF_INET else ("::1", 9))
+        finally:
+            connection.close()

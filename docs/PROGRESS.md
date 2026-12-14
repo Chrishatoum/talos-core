@@ -613,6 +613,88 @@ isolation gate.
 The minors above; Ubuntu untested; `independent_and_owner` cannot finish before Phase 6
 (dependents wait); code tests wait for the isolation gate (D-042).
 
+## Phase 6: Owner approval and the draft workspace
+**Status: signed off by the owner on 2026-12-13 (commit implementation
+`b39cfa4`); merged into local `main` with Phase 7 on 2026-12-14. No live-provider
+enablement.**
+`docs/design/phase-6-gate.md`, `docs/design/phase-6-plan.md`.
+Tasks 1–9 provide durable review/disclosure requests, owner-authored versions, terminal-safe
+draft display, private Git checkpoints and exact disclosure grants. Tasks 10–11 add owner
+waiting protection, pending workspace cleanup, explicit workspace deletion and gate boundaries.
+The full Phase 6 gate passed at implementation time; live providers and personal data remain
+disabled.
+
+### Independent-review finishing pass
+The independent review found and the implementation now addresses:
+- explicit workspace deletion records its pending cleanup before removal;
+- approval expiry is rechecked inside the deciding transaction;
+- approval and owner-import commits have repeated crash-point tests around both sides of the
+  commit.
+
+## Phase 7: Telegram PoC
+**Status: signed off by the owner on 2026-12-14 at `6028f2a` and merged into local `main`
+(fast-forward, not pushed). The owner's independent Codex run passed 151 Telegram,
+notification, control-socket and service tests. Implementation choices I-063 to I-075 and the
+deferred minor findings are accepted; Ubuntu verification moves to Phase 8. Simulated workers
+and the simulated Telegram transport only. `python-telegram-bot==22.8` is locked for the Bot
+API transport, which needs `transport = "bot-api"` and `serve --live-telegram`; it has not
+been run against Telegram. No bot token, live polling, real provider or personal data is
+enabled. Not merged: `dual-messaging` (inspected only) and `quota-routing` (its commit
+`d732f44` was already in this branch's history before Phase 6 sign-off; nothing new merged).**
+
+Revised design and 12-task plan approved on 2026-12-13 (D-059 to D-066, refinements R1 to R5).
+Telegram is the primary interface; WhatsApp is on hold.
+
+### What exists
+- `talos serve`: scheduler, Telegram poller, outbox sender and notifier in one process, three
+  simulated destinations from three simulated vendors, health in `<state>/runtime/`, bounded
+  graceful shutdown, `talos health`.
+- All 12 commands: `/start /help /task /status /tasks /workers /limits /approvals /cancel
+  /pause /resume /history`. `/limits` shows "unknown" without a real report.
+- Each update, its effect, its structured reply and the offset commit in one transaction;
+  strangers and group chats are ignored with only the update id stored.
+- Telegram approves a draft only through an open, unexpired request whose local presentation
+  completed; disclosures and overrides stay local.
+- `talos telegram setup`: hidden token prompt, 0600 file in the private config root.
+- Private control socket: owner commands reach the running service.
+- Messaging retention (7 days); grouped, throttled notifications without content.
+- Phase 8 contract: `docs/design/phase-7-deployment-contract.md`.
+
+### Independent review (one fresh reviewer, Phase 7 commits `b39cfa4..21ef3fe`)
+Security core found sound (owner identity, Telegram approval rules, classification, atomic
+processing, control socket, token handling, no content in messaging tables). Fixed test-first
+in `75067e1`: shutdown blocked by the outbox's rate-limit sleeps; a stale offset after a quiet
+week; urgent notices held back by the hourly cap and a starved summary; 10-second progress
+interval; notifications to a chat that is not an allowed user's private chat (I-072 to I-075).
+
+### Test results (2026-12-14, macOS, fresh clone of `9ae656d`, empty uv cache)
+| Check | Result |
+|---|---|
+| Full suite, Python 3.12.13 and 3.14.10 | 1708 passed on each |
+| ruff, format, strict mypy, `git diff --check` against `main` | clean |
+| Restart, crash, end-to-end, control-socket and serve tests, 20 runs | 48 passed each time |
+| Combined Telegram suite (155 tests, 14 files), forward, reversed and 5 shuffled orders, at `75067e1` | 155 passed each time |
+| Breakage checks: receipt before effect, disclosure callback, unconfirmed presentation, health file in `runs/`, reply text in the outbox, no length cap, stranger id stored | each fails a named test |
+
+A flaky test was found by the repeated runs and fixed in `5b7eeef`: the stranger-id check
+matched the digits `999` inside an unrelated timestamp (about 1 run in 20). It now compares
+stored values exactly. The owner's Codex run reported `test_duplicate_repeats_no_effect`
+failing in the combined suite; it passes in every order at `75067e1` and later. A temporary,
+never committed working-tree change failed that test with the same assertion.
+
+### Deferred issues (minor)
+- A storage error other than a conflict while processing one update stops the service and
+  repeats on restart; nothing logs which component stopped.
+- Control-socket commands run on the service's event loop: a large diff pauses polling, and a
+  large non-ASCII draft can exceed the 4 MiB answer limit while TALOS runs.
+- The notifier recomputes state for every unannounced final task each tick; cost grows with
+  history.
+- With the "health file in `runs/`" breakage, one test in the Telegram suite hangs instead of
+  failing (the named tests fail).
+- `talos draft show X > file` counts as presented once written and flushed.
+- `PTB_TIMEDELTA` is set process-wide; revisit when real provider subprocesses exist.
+- Ubuntu untested.
+
 ## Phase 8 — Independent offline delivery (2026-12-13)
 
 **Status: implemented, tested and independently reviewed; awaiting owner milestone
@@ -702,3 +784,22 @@ blocked on explicit owner approval; this entry does not claim full Phase 8 host 
 personal data stay disabled until OS isolation, filesystem and egress restrictions,
 credential handling and the privacy gates are demonstrated on the target host and the owner
 approves.
+
+## 2026-12-13 — Optional quota routing with fake workers
+
+- Added deterministic session and weekly headroom, reserves, per-role estimates,
+  reset and freshness checks, and free-slot selection to Nexus. See ARCHITECTURE.md.
+- Full suite passed 1,346 tests. After adding delayed-report protection the focused
+  quota, scheduler and router suite passed 50 tests, including 13 quota cases.
+  Ruff, formatting and strict mypy passed for the changed Python files.
+- Trusted Python wiring only. No live usage source or shared-account accounting.
+
+## 2026-12-14 — Phone review prototype
+
+Separate phone-review branch from Phase 7. Telegram navigation, loopback browser
+inbox with an ephemeral access key, grant duration selection, explicit read
+confirmation and synthetic Mac demo. The existing local decision rules remain.
+Full suite passed 1,713 tests. Ruff, formatting and strict mypy passed. A separate
+375px headless Chrome drill on the final page completed simulated disclosure,
+independent review and draft acceptance. Physical phones, remote tunneling and
+live Telegram were not tested. Independent review required before deployment.

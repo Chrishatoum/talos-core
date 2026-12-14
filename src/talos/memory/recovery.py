@@ -4,6 +4,7 @@ Nothing here runs work again, returns a grant or marks anything successful. An a
 was ``calling`` when TALOS stopped may or may not have run and read its input.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,11 +28,25 @@ class Memory:
         self.database.close()
 
 
-def open_memory(state_root: Path, clock: Clock = utc_now) -> Memory:
+def open_memory(
+    state_root: Path,
+    clock: Clock = utc_now,
+    *,
+    cleanup: Callable[[str], None] | None = None,
+) -> Memory:
     """Open the database, remove unfinished and unreferenced content files, then reconcile."""
     database = Database.open(state_root)
     try:
         content = ContentStore(state_root / "memory" / "content")
+        if cleanup is not None:
+            for (goal_id,) in database.query(
+                "SELECT goal_id FROM workspace_cleanups ORDER BY goal_id"
+            ):
+                cleanup(str(goal_id))
+                with database.transaction():
+                    database.execute(
+                        "DELETE FROM workspace_cleanups WHERE goal_id = ?", (str(goal_id),)
+                    )
         content.remove_unfinished()
         present = {
             str(row[0])

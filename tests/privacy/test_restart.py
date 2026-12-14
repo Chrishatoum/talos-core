@@ -140,6 +140,37 @@ def test_nothing_is_called_or_marked_successful_on_restart(layout: Layout) -> No
     assert not (layout.base / CALLED).exists()
 
 
+def test_pending_workspace_cleanup_runs_before_memory_is_returned(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    goal = "a" * 32
+    with memory_world(state) as world:
+        with world.database.transaction():
+            world.database.execute(
+                "INSERT INTO workspace_cleanups (goal_id, requested_at) VALUES (?, ?)",
+                (goal, "2026-12-13T18:00:00+00:00"),
+            )
+        directory = state / "workspace" / goal
+        (directory / ".git").mkdir(parents=True)
+        (directory / "marker").write_text("private")
+
+    cleaned: list[str] = []
+    from talos.gate.workspace import Workspace
+
+    def remove(goal_id: str) -> None:
+        cleaned.append(goal_id)
+        Workspace(state / "workspace", None).remove_goal_dir(goal_id)
+
+    memory = open_memory(state, cleanup=remove)
+    try:
+        assert cleaned == [goal]
+        assert not directory.exists()
+        assert memory.database.query(
+            "SELECT count(*) FROM workspace_cleanups WHERE goal_id=?", (goal,)
+        ) == [(0,)]
+    finally:
+        memory.close()
+
+
 def test_damaged_content_is_reported_and_blocks_the_task(tmp_path: Path) -> None:
     with memory_world(tmp_path / "state") as world:
         _, task = world.goal_with_task()

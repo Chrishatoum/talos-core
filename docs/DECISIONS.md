@@ -194,6 +194,55 @@ The owner approved the Phase 5 plan and kept the corrections reviewer as a contr
 | I-061 | Owner fix: the latest revision of a task is the one that revised its highest attempt number, never the latest timestamp. | Attempts only grow, so a clock adjustment cannot select an older draft or older corrections. |
 | I-062 | Owner fix: a stored check specification that cannot be decoded ends only its own task as `review_incomplete`, like a damaged draft (I-051); the scheduler continues. | One damaged specification must never stop the whole scheduler. |
 
+## Owner-approved, 2026-12-13 (Phase 6 design and plan)
+
+The owner chose a local drafts folder with Git checkpoints, approved the design and all 11 plan tasks, and required five refinements (F1 to F5 in `docs/design/phase-6-gate.md`).
+
+| ID | Decision | Rationale |
+|---|---|---|
+| D-051 | Owner approval of a draft is bound to a request opened when the exact version is presented: it expires after 24 hours, needs a confirmation code from the version digest, is decided once, and is superseded by any newer version, cancellation or abandonment. Approval sets the draft accepted, so waiting dependents start on the next scheduler cycle. Draft approval and disclosure approval share nothing. | Approve exactly what was seen; stale, expired and replayed approvals fail. |
+| D-052 | An owner edit is imported explicitly as a new version of origin `owner`. It goes through the task's normal review level with separate disclosure authorization, always ends waiting for the owner, never starts an automatic revision, and keeps no earlier verification or approval. | An edit is a new draft, not an approval. |
+| D-053 | Editing is refused once a downstream work task has started an attempt, preserving the version it relied on. Review tasks are not downstream work and never block an edit (F1). | A dependent's input must not change under it. |
+| D-054 | Rejection is a recorded, reversible decision: the task keeps waiting, and approving a rejected version needs a fresh presentation and request. | The owner can reconsider. |
+| D-055 | Approving a draft whose review failed, was inconclusive or incomplete needs an explicit `--override-review`; the reason is shown and recorded permanently, and the draft is never described as verified (F2). | An override must be deliberate and visible. |
+| D-056 | The draft workspace is a private folder per goal under the state root, a Git repository only where the owner authorizes checkpoints, never with a remote. The system `git` executable runs with a fixed argument list, an isolated environment, hooks disabled, and refusal of remotes, includes, filters and attribute files. Checkpoints commit the exact bytes in the content store through Git plumbing; a failed checkpoint is retried without creating a version (F4). | Editor and history access without trusting the working file or the repository configuration. |
+| D-057 | Disclosure approval issues exactly the grants presented. Requests last 24 hours; grants default to 24 hours and last at most 30 days; approval fails once the proposed grants' expiry has passed (F5). | Show exactly what would be disclosed, to whom, for what purpose and until when. |
+| D-058 | A goal waiting for the owner is never purged. Purging or deleting a goal's workspace removes its directory and Git history; the pending removal is recorded in the same transaction and retried on every start, so a crash never leaves a forgotten repository (F3). | Retention must cover historical copies. |
+
+## Owner-approved, 2026-12-13 (Phase 7 revised design and plan)
+
+The owner made Telegram the primary messaging interface (WhatsApp on hold), approved the
+revised design and 12-task plan with three decisions and five refinements.
+
+| ID | Decision | Rationale |
+|---|---|---|
+| D-059 | `talos serve` runs scheduler, Telegram poller, outbox sender and notifier in one process. Owner commands reach it through a private Unix domain socket at `<state>/runtime/control.sock` (directory 0700, socket 0600, peer uid checked, fixed validated request types, no network listener), compatible with a dedicated service account. | Review locally without stopping running work. |
+| D-060 | Phase 7 runs simulated workers only: `sim-local`, `sim-cloud-1`, `sim-cloud-2` from three simulated vendors. Telegram transport and AI providers are configured independently; real providers stay disabled until the isolation gate. | Exercise the whole workflow with no provider. |
+| D-061 | Telegram submissions carry an owner-configured label of INTERNAL or stricter; `confidential:` may raise it; `restricted:` and `secret:` are refused without storing content. | Never lower a label from a message; SAFETY.md keeps RESTRICTED off Telegram. |
+| D-062 | Runtime files live in `<state>/runtime/`, never `<state>/runs/`, whose unexpected entries make the run ledger hold every destination (R1). | Restarts keep execution capacity. |
+| D-063 | `talos telegram setup` takes the token by hidden prompt only and writes it to a 0600 file in the private config root, outside Git and state; the token never appears in arguments, environment, logs, exceptions or health. Live connectivity needs `transport = "bot-api"` and `serve --live-telegram`, and its first use is authorized separately (R2). | Keep the credential private and live use deliberate. |
+| D-064 | Messaging tables hold structured records only: replies and notifications are template kinds with id, enum, count and time parameters, rendered at delivery; incoming text is never stored (R3). | No message or draft content at rest outside the content store. |
+| D-065 | Telegram may approve or reject a draft only through an open, unexpired request for the current version whose local presentation completed: the presentation is written and flushed, then `presented_locally_at` is recorded. Interrupted or failed output leaves it unset. Overrides and disclosures stay local (R4). | Approve only what was actually seen. |
+| D-066 | The Phase 8 contract (start command, runtime directory, health format, shutdown timing, backup exclusions, polling-offset restoration) is documented in `docs/design/phase-7-deployment-contract.md` (R5). | Phase 8 integrates against a fixed contract. |
+
+## Implementation choices made during Phase 7 (accepted with sign-off, 2026-12-14)
+
+| ID | Choice | Rationale |
+|---|---|---|
+| I-063 | An expected refusal rolls the update's effect back; a second transaction then commits the receipt, a refusal reply with a closed reason code (never an exception message) and the offset. An unexpected error is confirmed with a fixed error reply; a storage failure stops the service instead. | A bad command must not wedge polling, and no exception text reaches Telegram. |
+| I-064 | Telegram replies are delivered at least once: a crash between sending and marking sent repeats one message. Callback answers are best effort and not outbox rows. | Losing a reply is worse than a rare duplicate. |
+| I-065 | Owner-approved. The notifier samples task states every 2 seconds and compares them with the last announced state. A task that starts and finishes between two samples gets no "started" message, only its outcome. | Nexus must not import the interface; detection after a crash stays idempotent. |
+| I-066 | The count of notifications held back for the hourly summary is kept in memory; a crash can undercount it, never lose an approval notice. | Approvals are re-detected from state. |
+| I-067 | An attempt interrupted by a crash or forced stop leaves its task interrupted; `talos serve` never reruns it. The owner retries locally or from the control socket. | Prevents duplicate execution after crashes. |
+| I-068 | Owner-approved. `/task` plans one writing task with the configured criteria and review level; splitting work into several tasks waits for model planning after the isolation gate (D-031). | Plans come only from trusted code. |
+| I-069 | The Bot API transport refuses to poll while a webhook is set and never deletes it; it sets PTB's documented `PTB_TIMEDELTA=1` opt-in. | Removing a webhook is the owner's decision. |
+| I-070 | Messaging retention: receipts and sent or failed outbox rows after 7 days, pruned by `talos serve` once a day and by `talos state purge`; unsent outbox rows and the polling offset are never pruned. | Telegram keeps unconfirmed updates 24 hours, so older receipts cannot meet a redelivery. |
+| I-071 | The test network guard allows local Unix sockets and refuses every other family; a test pins that. | The control socket must be testable without opening the network. |
+| I-072 | Review fix: after 6 days without a received update, the poller asks Telegram without an offset and re-anchors the stored offset to the first update returned. The Bot API numbers the next update at random after at least a week without updates. | A stale offset would otherwise confirm and drop every new owner message. |
+| I-073 | Review fix: only routine events (started, revising, completed) count against the hourly notification cap; approvals, failures and blocks are always sent. A held-back summary takes a freed slot first. Progress notices default to once a minute per goal. | A busy hour must never bury a decision the owner has to make. |
+| I-074 | Review fix: every `allowed_chat_ids` entry must be positive and equal to an allowed user id (that user's private chat). Notifications go to the first. | Fail closed: approval codes never reach a group. |
+| I-075 | Review fix: on stop, the poller, outbox sender and notifier stop at once; queued replies get only the 5-second flush. | A Telegram rate limit or outage must not hold a stop past 35 seconds or past a second signal. |
+
 ## Phase 8 independent implementation choices (awaiting milestone sign-off)
 
 The owner approved independent offline work and the quarantine-first refinement in

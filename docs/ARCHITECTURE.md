@@ -81,6 +81,16 @@ The storage contract and classifications in SAFETY.md are normative. A trusted p
 ### Implementation status
 Phase 0 implements the labels, policy, disclosure grants (in memory; durable since Phase 3), storage root checks, configuration and vault reading. Phase 1 adds the provider contract and dispatcher. Phase 3 adds durable memory in `memory/` (see Persistence). Phase 4 adds trusted plans (`atlas/`) and the scheduler (`nexus/`): a plan is validated and stored in one transaction; readiness, waiting reasons and routing decisions are recorded in SQLite and recomputed after a restart; the router is a pure function of the task's effective label (derived from every item it would send), capabilities and destination pauses; each dispatch is built from stored text and the exact dependency drafts the plan declares; cancellation and destination holds are shown separately; nothing is retried without the owner. The scheduler is a library only (D-033). Phase 2 adds the execution engine in `forge/`: the dispatcher reserves capacity, an executor records each run and starts a supervisor, and the supervisor owns one process group; capacity returns only on evidence of cleanup. Only fake providers and a fake program exercise it; no real adapter exists. All of this runs inside one process and are not operating-system isolation. See THREAT_MODEL.md and PROGRESS.md.
 
+Phase 7 adds `talos serve` (`serve.py`): one process runs the scheduler, the Telegram poller, the outbox sender and the notifier, with simulated workers only. `talos/service.py` is the Telegram-independent application service (submit, status, tasks, history, workers, limits, approvals, cancel, pause) that a later web dashboard can reuse. `command/telegram.py` commits each update, its effect, its structured reply and the polling offset in one transaction; `command/outbox.py` renders replies at delivery and sends them rate-limited; `command/notify.py` groups and throttles notifications; `command/botapi.py` is the only module importing `python-telegram-bot` and is used only with `transport = "bot-api"` and `serve --live-telegram`. `command/control.py` serves owner commands on a private Unix socket in `<state>/runtime/` (peer uid checked, fixed request types). Telegram never approves a disclosure or an override, and approves a draft only after its full local presentation (D-065). The Phase 8 contract is in `docs/design/phase-7-deployment-contract.md`.
+
+Phase 6 adds owner review and the local draft workspace. Review and disclosure requests are
+durable and bind the exact presented version or grant set. Owner imports create owner-authored
+attempts; draft approval, disclosure approval and external authorization remain separate.
+Authorized goals may use private Git checkpoint repositories, but TALOS checkpoints stored
+bytes through Git plumbing and never stages or commits the owner's working files. Purged goals
+record workspace cleanup in the database and retry it on open. These paths are local CLI only;
+fake workers and synthetic content only.
+
 ## Branding and deployment model
 
 **TALOS — Many minds. One guardian.**
@@ -101,3 +111,39 @@ Phase 0 implements the labels, policy, disclosure grants (in memory; durable sin
 | Talos Bridge | Future scoped integrations |
 
 A modular Python monolith: one code repository, one application, logical modules rather than separate microservices. Keep the future frontend inside talos-core. The talos-vault directory is not a GitHub repository; optional local Git history only. Runtime state and credentials remain outside the checkout. Subsystem names are branding, not independent deployment or repository requirements.
+
+## Optional session and weekly routing
+
+Nexus accepts synthetic quota reports through trusted Python wiring. The ordinary
+routing table keeps its existing behavior when `quotas` is empty. To model a
+subscription, assign its destination a `QuotaPolicy` in `RoutingTable.quotas`.
+For example, the following policy keeps 10 session points and 5 weekly points
+in reserve. It estimates a writer dispatch at 4 session points and 2 weekly points.
+
+```python
+from talos.nexus.quota import Allowance, QuotaPolicy, QuotaReport
+
+policy = QuotaPolicy(Allowance(10, 5), {"writer": Allowance(4, 2)})
+# After wiring the table with quotas={"fake-cloud": policy}
+scheduler.report_quota(
+    "fake-cloud", QuotaReport(Allowance(80, 45), now, session_reset, weekly_reset)
+)
+```
+
+Use timezone-aware times and supply reports on the scheduler loop. A new report
+wakes the scheduler. A metered destination needs both windows, a role estimate
+and a report younger than five minutes by default. Either reset invalidates the
+report. Only a fresh observation restores allowance. After restart metered
+destinations wait for new observations. No eligible destination yields
+`no_destination`. Existing disclosure and review rules still apply.
+
+With quota routing enabled, available slots take priority. If the first eligible
+destination is unmetered it keeps precedence. Otherwise compare metered options
+by the smaller of the two remaining percentages after reserve and estimated cost.
+More room wins, then earlier reset, then configured preference and destination ID.
+Estimates are deducted before launch, refunded for denied or busy dispatches,
+and reconciled by newer observations. An in-flight estimate survives refresh.
+
+This is an in-memory scheduling heuristic. It cannot guarantee actual usage.
+Model one destination per independent allowance. Shared subscription pools,
+live usage collection and provider-specific cost calibration remain future work.

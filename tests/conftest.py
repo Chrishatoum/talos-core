@@ -19,11 +19,23 @@ def _blocked(*args: object, **kwargs: object) -> NoReturn:
     raise RuntimeError("network access is disabled in tests")
 
 
+def _local_only(method: str) -> object:
+    real = getattr(socket.socket, method)
+
+    def guarded(self: socket.socket, *args: object, **kwargs: object) -> object:
+        if self.family != socket.AF_UNIX:
+            _blocked()
+        return real(self, *args, **kwargs)
+
+    return guarded
+
+
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Guards this Python process only. It is not a sandbox."""
+    """Guards this Python process only. It is not a sandbox. Local Unix sockets stay open:
+    the control socket is one (D1); every network family is refused."""
     for method in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, method, _blocked)
+        monkeypatch.setattr(socket.socket, method, _local_only(method))
     monkeypatch.setattr(socket, "getaddrinfo", _blocked)
 
 

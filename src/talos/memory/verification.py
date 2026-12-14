@@ -11,6 +11,7 @@ from talos.council.decisions import Next
 from talos.council.levels import ReviewLevel
 from talos.council.verdict import REVIEW_INSTRUCTION, Outcome, Verdict
 from talos.errors import ConflictError, StateError
+from talos.memory.approvals import supersede_requests
 from talos.memory.content import ContentStore
 from talos.memory.database import Database
 from talos.memory.records import (
@@ -44,6 +45,8 @@ class Draft(StrictModel):
     checks_digest: str | None
     criteria_count: int
     criteria_digest: str
+    origin: Literal["provider", "owner"] = "provider"
+    """``owner`` for a version the owner imported (D-052)."""
 
 
 class SourceItem(StrictModel):
@@ -73,6 +76,8 @@ class EndedReview(StrictModel):
     budget: int
     criteria_count: int
     """The writer's level, revision round, attempt budget and number of criteria."""
+    owner_version: bool = False
+    """The reviewed version was imported by the owner (D-052)."""
 
 
 class VerificationStore:
@@ -132,7 +137,7 @@ class VerificationStore:
         rows = self._db.query(
             "SELECT t.task_id, e.execution_id, a.digest, " + LEVEL + ", t.revision_round,"  # noqa: S608
             " t.attempt_budget, t.checks_digest, coalesce(t.criteria_count, 0),"
-            " t.criteria_digest"
+            " t.criteria_digest, e.origin"
             " FROM tasks t JOIN goals g ON g.goal_id = t.goal_id"
             " JOIN executions e ON e.task_id = t.task_id AND e.attempt = ("
             "  SELECT max(attempt) FROM executions WHERE task_id = t.task_id"
@@ -155,8 +160,20 @@ class VerificationStore:
                     checks_digest=None if checks is None else str(checks),
                     criteria_count=int(str(count)),
                     criteria_digest=str(criteria),
+                    origin="owner" if origin == "owner" else "provider",
                 )
-                for task, execution, digest, level, round_, budget, checks, count, criteria in rows
+                for (
+                    task,
+                    execution,
+                    digest,
+                    level,
+                    round_,
+                    budget,
+                    checks,
+                    count,
+                    criteria,
+                    origin,
+                ) in rows
             )
         except ValueError:
             raise StateError("a stored task is invalid") from None
@@ -166,6 +183,13 @@ class VerificationStore:
         with self._db.transaction():
             self._insert_verification(draft, checks, None)
             self._set_acceptance(draft.task_id, "accepted")
+
+    def await_owner(self, draft: Draft, checks: Literal["passed", "skipped"]) -> None:
+        """An owner version that needs no review, or passed its checks, waits for the owner's
+        approval (D-052): an edit is never approved by being made."""
+        with self._db.transaction():
+            self._insert_verification(draft, checks, None)
+            self._set_acceptance(draft.task_id, "awaiting_owner")
 
     def fail_checks(self, draft: Draft, then: Literal["revise", "review_failed"]) -> None:
         """Record failed checks and apply their result in one transaction (D-049)."""
@@ -320,7 +344,8 @@ class VerificationStore:
         rows = self._db.query(
             "SELECT r.task_id, v.verification_id, v.task_id, v.execution_id, r.state,"  # noqa: S608
             " e.execution_id, e.vendor, a.execution_id IS NOT NULL, " + LEVEL + ","
-            " t.revision_round, t.attempt_budget, coalesce(t.criteria_count, 0)"
+            " t.revision_round, t.attempt_budget, coalesce(t.criteria_count, 0),"
+            " (SELECT origin FROM executions w WHERE w.execution_id = v.execution_id)"
             " FROM verifications v JOIN tasks r ON r.task_id = v.review_task"
             " JOIN tasks t ON t.task_id = v.task_id JOIN goals g ON g.goal_id = t.goal_id"
             " LEFT JOIN executions e ON e.task_id = r.task_id AND e.attempt = ("
@@ -347,6 +372,7 @@ class VerificationStore:
                     round=int(str(round_)),
                     budget=int(str(budget)),
                     criteria_count=int(str(count)),
+                    owner_version=origin == "owner",
                 )
                 for (
                     review,
@@ -361,6 +387,7 @@ class VerificationStore:
                     round_,
                     budget,
                     count,
+                    origin,
                 ) in rows
             )
         except ValueError:
@@ -465,19 +492,26 @@ class VerificationStore:
             self._start_revision(verification_id, started_by)
 
     def owner_revision(self, task_id: str) -> None:
-        """The owner sends a draft that failed review, or got an inconclusive verdict, back to
-        its writer once more. Recorded as the owner's decision, never as automatic."""
+        """The owner sends a draft that failed review, got an inconclusive verdict, or that
+        the owner rejected, back to its writer once more. Recorded as the owner's decision,
+        never as automatic."""
         with self._db.transaction():
             rows = self._db.query(
                 "SELECT v.verification_id FROM tasks t JOIN verifications v"
                 " ON v.task_id = t.task_id AND v.invalidated_at IS NULL"
                 " WHERE t.task_id = ? AND t.kind = 'work' AND t.state = 'draft_ready'"
-                " AND t.acceptance IN ('review_failed', 'review_inconclusive')"
+                " AND (t.acceptance IN ('review_failed', 'review_inconclusive')"
+                "  OR (t.acceptance IN"
+                "   ('awaiting_owner', 'review_failed', 'review_inconclusive', 'review_incomplete')"
+                "  AND EXISTS (SELECT 1 FROM review_requests q"
+                "   WHERE q.execution_id = v.execution_id AND q.state = 'rejected')))"
                 " ORDER BY v.created_at DESC LIMIT 1",
                 (task_id,),
             )
             if not rows:
-                raise ConflictError("only a draft that failed review can be revised")
+                raise ConflictError(
+                    "only a draft that failed review, or that you rejected, can be revised"
+                )
             budget = self._db.query(
                 "SELECT attempt_budget FROM tasks WHERE task_id = ?", (task_id,)
             )[0][0]
@@ -587,6 +621,7 @@ class VerificationStore:
             " AND invalidated_at IS NULL",
             (now, str(task_id)),
         )
+        supersede_requests(self._db, str(task_id), now)
 
 
 _VERDICTS = {Outcome.PASS: "pass", Outcome.FAIL: "fail", Outcome.INCONCLUSIVE: "inconclusive"}

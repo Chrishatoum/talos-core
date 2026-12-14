@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BeforeValidator, Field, ValidationError
+from pydantic import BeforeValidator, Field, StringConstraints, ValidationError, field_validator
 
 from talos.errors import ConfigError
 from talos.models import Name, StrictModel
@@ -38,8 +38,19 @@ def _to_names(value: object) -> object:
     return frozenset(value)
 
 
+def _to_int_tuple(value: object) -> object:
+    if not isinstance(value, list | tuple):
+        return value
+    if not all(
+        isinstance(entry, int) and not isinstance(entry, bool) and entry != 0 for entry in value
+    ):
+        raise ValueError("every Telegram id must be a non-zero integer")
+    return tuple(value)
+
+
 ConfigPath = Annotated[Path, BeforeValidator(_to_path)]
 NameSet = Annotated[frozenset[Name], BeforeValidator(_to_names)]
+TelegramIdSet = Annotated[tuple[int, ...], BeforeValidator(_to_int_tuple)]
 
 
 class StorageConfig(StrictModel):
@@ -49,11 +60,51 @@ class StorageConfig(StrictModel):
     config: ConfigPath
 
 
+CriterionText = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+
+
+class SubmissionConfig(StrictModel):
+    """The label and acceptance criteria every Telegram submission receives (D-061)."""
+
+    classification: Literal["internal", "confidential"]
+    domain: Name
+    category: Name
+    criteria: Annotated[tuple[CriterionText, ...], Field(min_length=1, max_length=8)]
+    review_level: Literal["none", "checks", "independent", "independent_and_owner"] = (
+        "independent_and_owner"
+    )
+
+    @field_validator("criteria", mode="before")
+    @classmethod
+    def _criteria_tuple(cls, value: object) -> object:
+        return tuple(value) if isinstance(value, list) else value
+
+
+class TelegramConfig(StrictModel):
+    transport: Literal["simulated", "bot-api"] = "simulated"
+    allowed_user_ids: TelegramIdSet = ()
+    allowed_chat_ids: TelegramIdSet = ()
+    token_file: ConfigPath | None = None
+    submission: SubmissionConfig | None = None
+
+
+class RuntimeConfig(StrictModel):
+    """Phase 7 runs simulated workers only (D-060). Real providers need the isolation gate."""
+
+    mode: Literal["simulated"] = "simulated"
+
+
 class Config(StrictModel):
     schema_version: Literal[1]
     domains: NameSet = Field(description="Registered domains. Unlisted domains are denied.")
     categories: NameSet = Field(description="Registered categories. Unlisted ones are denied.")
     storage: StorageConfig
+    owner_id: Name | None = Field(
+        default=None,
+        description="The owner who decides drafts and disclosures. Gate commands need it.",
+    )
+    telegram: TelegramConfig | None = None
+    runtime: RuntimeConfig = RuntimeConfig()
 
 
 @dataclass(frozen=True)
@@ -80,7 +131,35 @@ def load_installation(path: Path, *, package_dir: Path) -> Installation:
     real = Path(os.path.realpath(absolute))
     if not any(parent.samefile(roots.config) for parent in real.parents):
         raise ConfigError("configuration file must be stored inside the config root")
+    _check_telegram(config, roots)
     return Installation(config=config, roots=roots)
+
+
+def _check_telegram(config: Config, roots: StorageRoots) -> None:
+    telegram = config.telegram
+    if telegram is None:
+        return
+    if any(
+        chat <= 0 or chat not in telegram.allowed_user_ids for chat in telegram.allowed_chat_ids
+    ):
+        # Notifications go to the first allowed chat: only an allowed user's private chat
+        # (whose id equals the user id) may receive them, never a group.
+        raise ConfigError("telegram.allowed_chat_ids must be private chats of allowed users")
+    if telegram.token_file is not None:
+        try:
+            parent = Path(os.path.realpath(telegram.token_file.parent))
+            inside = parent == roots.config or roots.config in parent.parents
+        except OSError:
+            inside = False
+        if not inside:
+            raise ConfigError("telegram.token_file must be inside the config root")
+    elif telegram.transport == "bot-api":
+        raise ConfigError("telegram.token_file is required for the bot-api transport")
+    submission = telegram.submission
+    if submission is not None and (
+        submission.domain not in config.domains or submission.category not in config.categories
+    ):
+        raise ConfigError("telegram.submission: domain and category must be registered")
 
 
 def _read_private_file(path: Path) -> str:

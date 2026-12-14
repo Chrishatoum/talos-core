@@ -1,17 +1,18 @@
-"""Deterministic routing. A pure function: no grants, no capacity, no model call.
+"""Deterministic routing. A pure function: no grants, no model call.
 
 It routes on the task's effective label, so a task fed a restricted draft is restricted.
 Sentinel still judges every item immediately before dispatch.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
 from talos.atlas.plan import Role
 from talos.memory.scheduling import DestinationState, TaskFacts
 from talos.models import Classification, ContentLabel, DestinationKind
+from talos.nexus.quota import Budget, QuotaPolicy
 from talos.sentinel.registry import PolicyRegistry
 
 _PROCESSORS = (DestinationKind.LOCAL_PROCESSOR, DestinationKind.CLOUD_PROVIDER)
@@ -24,6 +25,7 @@ class RoutingTable:
 
     capabilities: Mapping[str, frozenset[Role]]
     preference: tuple[str, ...]
+    quotas: Mapping[str, QuotaPolicy] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,9 @@ def route(
     states: Mapping[str, DestinationState],
     now: datetime,
     excluded_vendors: frozenset[str] | None = frozenset(),
+    *,
+    budgets: Mapping[str, Budget] | None = None,
+    busy: frozenset[str] = frozenset(),
 ) -> Route:
     """``excluded_vendors`` are the vendors that contributed to a draft under review (D-045).
     ``None`` means the lineage is unknown, so no destination is independent."""
@@ -71,7 +76,25 @@ def route(
     open_ = [d for d in ordered if not _paused(states.get(d), now)]
     if not open_:
         return Route(ordered[0], "destination_paused")
-    return Route(open_[0], "chosen")
+    if not table.quotas:
+        return Route(open_[0], "chosen")
+    scores: dict[str, tuple[int, datetime]] = {}
+    for dest in open_:
+        policy = table.quotas.get(dest)
+        if policy is None:
+            continue
+        budget = budgets.get(dest) if budgets else None
+        if budget is not None and (score := budget.score(policy, facts.role, now)) is not None:
+            scores[dest] = score
+    candidates = [d for d in open_ if d not in table.quotas or d in scores]
+    if not candidates:
+        return Route(None, "no_destination")
+    available = [d for d in candidates if d not in busy] or candidates
+    # Keep unmetered destinations in their configured preference position.
+    first = available[0]
+    if first in scores:
+        first = min((d for d in available if d in scores), key=scores.__getitem__)
+    return Route(first, "chosen")
 
 
 def _paused(state: DestinationState | None, now: datetime) -> bool:

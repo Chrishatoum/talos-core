@@ -71,16 +71,36 @@ _BLOCKED = frozenset(
 
 
 def _draft(facts: TaskFacts) -> str:
-    if facts.level is ReviewLevel.NONE:
+    if facts.acceptance == "accepted" and facts.owner_decision in ("approved", "overridden"):
+        return _approved(facts)
+    if facts.level is ReviewLevel.NONE and not facts.owner_version:
         return _ACCEPTED[ReviewLevel.NONE]  # accepted at once (D-043)
     if facts.acceptance == "accepted":
         return _ACCEPTED.get(facts.level, "Verified")
     if facts.acceptance in _DECIDED:
+        if facts.owner_decision == "rejected":
+            return "Rejected by you: your decision"
+        if facts.owner_version and facts.acceptance == "awaiting_owner":
+            return "Your edit · awaiting your approval"
         return _DECIDED[facts.acceptance]
     if facts.acceptance == "under_review":
+        text = "Under review"
         if facts.reviewer_waiting is WaitReason.NO_DESTINATION:
-            return "Awaiting reviewer"
-        if facts.reviewer_waiting in _BLOCKED:
-            return f"Under review: {facts.reviewer_waiting.value}"  # needs the owner to unblock
-        return "Under review"
-    return "Draft ready · checking"
+            text = "Awaiting reviewer"
+        elif facts.reviewer_waiting in _BLOCKED:
+            text = f"Under review: {facts.reviewer_waiting.value}"  # needs the owner to unblock
+    else:
+        text = "Draft ready · checking"
+    if facts.owner_version:
+        return "Your edit · " + text.removeprefix("Draft ready · ").lower()
+    return text
+
+
+def _approved(facts: TaskFacts) -> str:
+    """An owner approval never makes a draft verified: only an independent review of that
+    exact version does, and an override never does (F2)."""
+    if facts.owner_decision == "overridden":
+        return "Approved by you · review overridden"
+    if facts.verified:
+        return "Verified · approved by you"
+    return "Approved by you · not verified"

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TALOS · Private inbox</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f1;color:#162d29;font:16px/1.5 system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:0 20px 60px}
+header,nav{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{padding:24px 0;border-bottom:1px solid #d1ddd5;margin-bottom:36px}
+strong{letter-spacing:.16em;font-size:14px}h1{font-size:clamp(30px,6vw,40px);letter-spacing:-.045em;line-height:1.12;margin:12px 0}
+small{color:#296953;font-weight:600}p{color:#455e56;margin:10px 0 18px}
+button,input,select{font:inherit;padding:13px 16px;border:1px solid #ced9d2;border-radius:13px;background:white;color:inherit;min-height:48px}
+button{cursor:pointer;font-weight:600}button:hover{border-color:#23715d}button:disabled{opacity:.55}
+.primary{color:white;background:#126451;border-color:#126451}input,.wide{width:100%;margin-bottom:12px}
+.card{display:block;width:100%;text-align:left;padding:20px;margin:14px 0}
+.card span{display:block;color:#536863;font-weight:400;font-size:15px;margin-top:6px}
+details{margin:12px 0}summary{cursor:pointer;color:#296953;padding:10px 0}details pre{font-size:12px}nav{margin:20px 0 12px}pre{background:#fff;border:1px solid #dce3de;border-radius:16px;padding:18px;white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.6 ui-monospace,monospace;unicode-bidi:plaintext}
+#note{color:#185b49;background:#e1eee5;border-radius:12px;padding:12px 16px;margin-bottom:16px}
+#note:empty{display:none}label{display:block;margin-bottom:12px}nav button{flex:1}button:focus-visible{outline:3px solid #b27d31}
+</style>
+<main>
+<header><strong>TALOS</strong><small>Private · Simulated</small><button id="lock" hidden>Lock</button></header>
+<div id="note" role="status"></div><section id="view"></section>
+</main>
+<script>
+'use strict';
+const view=document.querySelector('#view'),note=document.querySelector('#note'),lock=document.querySelector('#lock');
+let key='',epoch=0,idle;
+function add(tag,text='',parent=view,cls=''){
+  const node=document.createElement(tag); node.textContent=text; node.className=cls; parent.append(node); return node;
+}
+function button(title,action,parent=view,cls=''){
+  const b=add('button',title,parent,cls); b.onclick=action;return b;
+}
+function reset(title){
+  view.replaceChildren();note.textContent='';add('h1',title);window.scrollTo(0,0);
+}
+function login(){
+  epoch++;key='';lock.hidden=true;clearTimeout(idle);reset('Private inbox');
+  add('p','Enter the access key shown on your Mac. Keep your bot token separate.');
+  const field=add('input');field.placeholder='Private access key';field.type='password';field.autocomplete='off';
+  field.setAttribute('aria-label','Private access key');
+  const open=button('Open inbox',()=>{key=field.value.trim();field.value='';inbox()},view,'primary wide');
+  field.onkeydown=e=>{if(e.key==='Enter')open.click()};
+}
+function touch(){
+  clearTimeout(idle);if(key)idle=setTimeout(login,10*60*1000);
+}
+async function call(payload,done){
+  const generation=++epoch;
+  view.querySelectorAll('button, input, select').forEach(n=>n.disabled=true);
+  note.textContent='Working…';touch();
+  try{
+    const res=await fetch('/review',{method:'POST',cache:'no-store',credentials:'omit',
+      headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    if(generation!==epoch)return;
+    if(res.status===403){login();note.textContent='Check the access key on your Mac.';return}
+    if(!res.ok)throw Error();
+    const data=await res.json();if(generation!==epoch)return;
+    note.textContent='';lock.hidden=false;done(data);
+  }catch{
+    if(generation!==epoch)return;
+    reset('Check the inbox');add('p','The request may have changed or TALOS may be offline. Refresh to check the outcome before trying again.');
+    button('Refresh',()=>inbox());
+  }
+}
+function inbox(message='',recheck=false){
+  call({type:'review_cards'},data=>{
+    reset('Review inbox');note.textContent=message;
+    const count=data.entries.length;
+    if(!count && recheck){
+      add('p','Waiting for the simulated review…');
+      const expected=epoch;
+      setTimeout(()=>{if(epoch===expected)inbox(message)},1800);
+      return;
+    }
+    add('p',count ? count+' waiting for you. Select an item to review it privately.' : 'You’re all caught up. New requests will appear here when you refresh.');
+    for(const item of data.entries){
+      const sharing=item.kind==='disclosure';
+      const b=button((sharing?'Review sharing':'Read draft')+'  ·  '+item.task.slice(0,8),()=>show(item),view,'card');
+      add('span',sharing?'Check the recipient, contents and permission duration.':item.status,b);
+    }
+    button('Refresh inbox',()=>inbox(),view,'wide');
+  });
+}
+function show(item,hours=24){
+  const sharing=item.kind==='disclosure';
+  const payload={type:sharing?'sharing_card':'draft_card',task:item.task};
+  if(sharing)payload.grant_hours=hours;
+  call(payload,data=>{
+    reset(sharing?'Review sharing':'Read draft');
+    button('‹ Inbox',()=>inbox());
+    add('p','Task '+item.task.slice(0,8)+' · '+(sharing?'Check what the simulated worker would receive.':'Read the complete version before deciding.'));
+    if(sharing){
+      const l=add('label','Permission duration  '),select=add('select','',l);
+      for(const h of [1,24,168,720]){const o=add('option',h===1?'1 hour':h===24?'24 hours':(h/24)+' days',select);o.value=h;o.selected=h===hours}
+      select.onchange=()=>show(item,Number(select.value));
+      add('p','Internal permissions can cover future matching tasks. Confidential permissions are single-use. Changing the duration replaces the request.');
+    }
+    const lines=data.text.split('\n');
+    const details=metadata=>{
+      const d=add('details');add('summary','Request details',d);
+      add('pre',metadata.join('\n'),d);
+    };
+    if(sharing && lines[0].startsWith('task ') && lines.length>=5){
+      details([lines[0],lines.at(-1)]);
+      add('small','Destination and scope');
+      add('pre',lines.slice(1,4).join('\n'));
+      add('small','Exact contents and permissions');
+      add('pre',lines.slice(4,-1).join('\n'));
+    }else if(!sharing && lines[0].startsWith('task ') && lines[6]?.startsWith('review request ')){
+      details([lines[0],lines[2],lines[6]]);
+      add('small',lines[1]);add('p',lines.slice(3,6).join(' · '));
+      add('pre',lines.slice(7).join('\n').trimStart());
+    }else add('pre',data.text);
+    if(!data.request_id||!data.code){add('p','No open decision.');return}
+    const decision=approve=>{
+      const action=(sharing?'disclosure':'draft')+(approve?'_approve':'_reject');
+      if(sharing&&approve&&!confirm('Allow the listed permissions for the duration shown?'))return;
+      call({type:action,request:data.request_id,code:data.code},()=>inbox(
+        approve?(sharing?'Permission granted. TALOS can continue.':'Draft approved.'):'Rejected. The task remains on hold.',sharing&&approve));
+    };
+    const nav=add('nav');button('Reject',()=>decision(false),nav);
+    if(!sharing && data.override){
+      add('p','An override requires the local CLI.');return;
+    }
+    button(sharing?'Allow sharing':'Approve draft',()=>decision(true),nav,'primary');
+    if(!sharing)button('I’ve read it · decide in Telegram',()=>call(
+      {type:'draft_confirm',request:data.request_id},()=>inbox('Open Review inbox in Telegram to approve or reject.')),view,'wide');
+  });
+}
+lock.onclick=login;window.addEventListener('pagehide',login);
+for(const event of ['pointerdown','keydown','scroll'])window.addEventListener(event,touch);
+login();
+</script>
+</html>

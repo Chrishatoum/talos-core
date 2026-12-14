@@ -64,6 +64,48 @@ grant. Output holds ids, roles, states, reasons and destinations only.
   authentication error or a rate limit that gave no delay, and records who cleared it, when,
   and what the pause was.
 
+## Local draft and disclosure review
+Configure `owner_id` and use only synthetic content until the isolation gate is passed.
+`draft show`, `draft diff`, `draft approve`, `draft reject`, `disclosure show/approve/reject`,
+`review inbox` and `task cancel/retry/abandon` also work while `talos serve` runs: they reach
+it through its private control socket. `draft checkout/import` and `workspace` need TALOS
+stopped.
+
+- `python -m talos draft show <task id>` shows the exact presented version, diff and sanitized
+  bytes, and opens a 24-hour review request.
+- `python -m talos draft approve <request id> <code>` approves that exact version; use
+  `--override-review` only when the failed/incomplete review explicitly requires an override.
+- `python -m talos draft reject <request id> <code>` records rejection without approving.
+- `python -m talos draft checkout <task id>` writes the current stored version to the private
+  workspace; `draft import <task id>` records an owner-edited file as a new version.
+- `python -m talos disclosure show <task id>` shows exactly what a grant would disclose;
+  `disclosure approve` and `disclosure reject` decide that presentation separately.
+- `python -m talos workspace authorize <goal id>` enables private Git checkpoints;
+  `workspace sync`, `workspace revoke` and `workspace delete <goal id> --confirm <goal id>`
+  manage workspace history.
+
+## Running TALOS with simulated Telegram (Phase 7)
+Simulated workers and the simulated Telegram transport only; nothing contacts Telegram or a
+provider.
+
+1. Add `owner_id` and a `[telegram]` section with your numeric user id in both
+   `allowed_user_ids` and `allowed_chat_ids`, and a `[telegram.submission]` section (label of
+   at least `internal`, a registered domain and category, 1 to 8 criteria, review level).
+   `config.example.toml` shows every field.
+2. `uv run python -m talos serve --console --config <config>` starts TALOS. Type `/help`,
+   `/task <synthetic text>`, `/status` and the other commands; replies appear as `TALOS>`
+   lines. Buttons show as `press <data>`; type that line to press one.
+3. In a second terminal, while TALOS runs: `talos review inbox`, `talos disclosure show` and
+   `approve` for the simulated cloud reviewer, then `talos draft show <task id>`. Only after
+   that full local showing does the Approve button work in the conversation.
+4. `talos health --config <config>` shows whether it is running. Ctrl-C stops it cleanly
+   (running work gets 30 seconds); a second Ctrl-C stops at once.
+
+`talos telegram setup --config <config>` stores a bot token for later live use: it asks for
+the token without echoing it and writes a private file in the configuration directory. It does
+not contact Telegram. Live use needs `transport = "bot-api"` and `serve --live-telegram`, and
+your separate authorization; see `docs/design/phase-7-deployment-contract.md`.
+
 ## Watching a synthetic run (offline preview)
 `uv run python -m tests.tools.dashboard_preview talos-preview.html` replays five synthetic
 scenarios with fake workers (parallel branches, a grant arriving, waiting for capacity, an
@@ -98,3 +140,60 @@ A check that a group is gone says nothing about a process that left the group.
 If a release fails because the working directory cannot be removed (for example a file locked
 with `chflags uchg`), the run stays held and nothing is logged. With TALOS stopped, inspect
 `work/<run id>` under the state root, make it removable, and run the release again.
+
+## The private review inbox (experimental, synthetic tasks only)
+
+### Try it on a Mac
+
+Double-click **Try TALOS.command** from this checkout in Finder. The launcher
+uses this checkout's development environment, or the adjacent talos-core
+environment when running in a sibling worktree. Otherwise it tries an offline
+locked uv run. You can also use `uv run python -m tests.tools.phone_demo`.
+
+The demo opens a local browser page with disposable sample data. Paste the
+temporary inbox key from the demo terminal into the page. The key is separate
+from your bot token. Select **Review sharing**, read the items and grant scope,
+then choose **Allow sharing**. Open **Read draft** after the simulated review,
+and choose **Approve draft** or **Reject**. The demo does not connect to a phone.
+Ctrl+C in the demo terminal removes the temporary state.
+
+### Alongside a running service
+
+Both the service and inbox must use this version of TALOS and the same private
+configuration. Start one service only. Never run two pollers against one bot.
+Open a second private terminal and run:
+
+```sh
+uv run python -m talos.command.inbox --config <config>
+```
+
+Open http://127.0.0.1:8765 in a private browser window. Enter the random access
+key shown in that terminal. Use only a trusted device. Anyone with the key and
+access to that listener can read and decide pending items. It remains valid
+until the inbox process stops. The page locks after ten idle minutes. Stop the
+inbox with Ctrl+C to invalidate the key. No browser storage or Telegram message
+is used to persist the key.
+
+The listener binds only to the Mac's loopback interface. A phone cannot reach
+that address directly. For phone testing use an authenticated private SSH tunnel
+forwarding the phone's 127.0.0.1:8765 to the Mac's 127.0.0.1:8765. No tunnel is
+installed or started here. Never publish this page, bind it to a LAN interface,
+send the key in a chat or expose the TALOS control socket.
+
+### Daily use
+
+- Send `/start` for the menu and `/task` with synthetic text to submit work.
+  Open **My tasks** or **Review inbox** to follow it.
+- Sharing decisions stay in the private inbox. Check the destination, purpose,
+  exact items and listed permissions. Choose an hour, day, week or 30 days.
+  A reusable internal grant covers matching future items until expiry.
+  Confidential grants remain single-use. Changing the duration supersedes the
+  open request. No permission is issued until you confirm.
+- Read drafts and diffs privately. Approve or reject there, or select
+  **I’ve read it · decide in Telegram** and open **Review inbox** in Telegram.
+  Failed reviews requiring overrides still need the local CLI.
+- For a low-risk synthetic test setup, the existing owner-controlled
+  `[telegram.submission]` setting `review_level = "independent"` accepts a
+  passing independent review automatically. This applies to every new task
+  under that configuration. Keep `independent_and_owner` for mixed work.
+  Neither setting changes disclosure policy. The default stays unchanged.

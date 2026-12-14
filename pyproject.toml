@@ -7,6 +7,7 @@ requires-python = ">=3.12"
 dependencies = [
     "cryptography>=46,<53",
     "pydantic>=2.9,<3",
+    "python-telegram-bot>=22.8,<23",
 ]
 
 [dependency-groups]

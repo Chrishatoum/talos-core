@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import math
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from enum import StrEnum
 
@@ -19,6 +20,7 @@ from talos.forge.dispatcher import Dispatcher, DispatchRequest
 from talos.memory.records import Records
 from talos.memory.scheduling import NAMES_DESTINATION, SchedulingStore, TaskFacts, WaitReason
 from talos.memory.verification import VerificationStore
+from talos.nexus.quota import Allowance, Budget, QuotaReport
 from talos.nexus.readiness import effective_label, readiness
 from talos.nexus.requests import build_request
 from talos.nexus.review import ReviewStep, retry_task
@@ -76,6 +78,9 @@ class Scheduler:
         self._records = records
         self._registry = registry
         self._table = table
+        self._budgets: dict[str, Budget] = {}
+        self._last_completion: dict[str, datetime] = {}
+        self._charges: dict[str, tuple[Budget, Allowance]] = {}
         self._capacity = capacity
         self._clock = clock
         self._causes: set[Wake] = set()
@@ -86,9 +91,53 @@ class Scheduler:
         """Launched attempts that have not yet reserved their slot, per destination."""
         self._fault: BaseException | None = None
         self._stopping = False
+        self._paused: Callable[[], bool] = lambda: False
         capacity.on_release = lambda destination: self.wake(Wake.CAPACITY)
 
+    def set_pause_source(self, paused: Callable[[], bool]) -> None:
+        """While ``paused()`` is true nothing new launches; in-flight attempts finish."""
+        self._paused = paused
+
+    def wake_owner(self) -> None:
+        self.wake(Wake.OWNER)
+
+    def stop_workers(self, task_ids: tuple[str, ...]) -> None:
+        """Stop the workers of tasks whose cancellation is already recorded."""
+        self._stop_workers(task_ids)
+
     # -- wake-ups and running -------------------------------------------------------------
+
+    def report_quota(self, destination: str, report: QuotaReport) -> None:
+        """Install a fresh trusted snapshot on the scheduler loop, then reconsider waits."""
+        previous = self._budgets.get(destination)
+        if destination not in self._table.quotas or report.observed > self._clock():
+            raise ValueError("unknown quota destination or future report")
+        if previous and report.observed <= previous.report.observed:
+            return
+        # A delayed report taken before completion could restore a spent estimate.
+        completed = self._last_completion.get(destination)
+        if completed is not None and report.observed <= completed:
+            return
+        budget = Budget(report)
+        # A refresh cannot free estimates for attempts still in flight.
+        for task, (old, cost) in self._charges.items():
+            if old is previous:
+                budget.charge(cost)
+                self._charges[task] = budget, cost
+        self._budgets[destination] = budget
+        self.wake(Wake.OWNER)
+
+    def _refund(self, task_id: str) -> None:
+        charge = self._charges.pop(task_id, None)
+        if charge:
+            charge[0].release(charge[1])
+
+    def _has_room(self, destination: str) -> bool:
+        return self._capacity.has_room(
+            destination,
+            pending_here=self._launching[destination],
+            pending_total=self._launching.total(),
+        )
 
     def wake(self, cause: Wake) -> None:
         self._causes.add(cause)
@@ -187,6 +236,8 @@ class Scheduler:
                 continue
             kept = facts.wait_destination if reason is WaitReason.AWAITING_APPROVAL else None
             self._wait(facts.task_id, reason, kept)
+        if self._paused():
+            return
         ready.sort(key=lambda f: (-effective_priority(f, now), f.ready_since or now, f.task_id))
         states = self._store.destination_states()
         for facts in ready:
@@ -201,6 +252,12 @@ class Scheduler:
                 states,
                 now,
                 excluded_vendors=excluded,
+                budgets=self._budgets,
+                busy=frozenset(
+                    d
+                    for d in self._table.capabilities
+                    if self._table.quotas and not self._has_room(d)
+                ),
             )
             if chosen.reason != "chosen" or chosen.destination_id is None:
                 reason = _ROUTE_REASONS[chosen.reason]
@@ -209,11 +266,7 @@ class Scheduler:
                 self._store.record_route(facts.task_id, destination, chosen.reason)
                 continue
             destination_id = chosen.destination_id
-            if not self._capacity.has_room(
-                destination_id,
-                pending_here=self._launching[destination_id],
-                pending_total=self._launching.total(),
-            ):
+            if not self._has_room(destination_id):
                 self._wait(facts.task_id, WaitReason.CAPACITY, destination_id)
                 self._store.record_route(facts.task_id, destination_id, "capacity")
                 continue
@@ -226,6 +279,11 @@ class Scheduler:
                 continue
             self._store.set_waiting(facts.task_id, None, None)
             self._store.record_route(facts.task_id, destination_id, "chosen")
+            if policy := self._table.quotas.get(destination_id):
+                budget = self._budgets[destination_id]
+                cost = policy.estimates[facts.role]
+                budget.charge(cost)
+                self._charges[facts.task_id] = budget, cost
             self._launch(facts.task_id, destination_id, request)
 
     def _wait(self, task_id: str, reason: WaitReason, destination: str | None) -> None:
@@ -248,7 +306,10 @@ class Scheduler:
         """
         if task in self._started:
             self._started.discard(task)
+            if self._charges.pop(task_id, None):
+                self._last_completion[destination_id] = self._clock()
         else:  # cancelled before its first step: its provisional count is dropped here
+            self._refund(task_id)
             self._launching[destination_id] -= 1
         if self._in_flight.get(task_id) is task:
             del self._in_flight[task_id]
@@ -267,6 +328,7 @@ class Scheduler:
             try:
                 result = await self._dispatcher.dispatch(request)
             except DisclosureDeniedError as denied:
+                self._refund(task_id)
                 self._denied(task_id, destination_id, denied.decision.reason)
             else:
                 self._after(task_id, destination_id, result.status, result.retry_after_seconds)
@@ -298,6 +360,7 @@ class Scheduler:
         retry_after: int | None,
     ) -> None:
         if status is ProviderStatus.BUSY:
+            self._refund(task_id)
             self._store.set_waiting(task_id, WaitReason.CAPACITY, destination_id)
             self._store.record_route(task_id, destination_id, "capacity")
             return
