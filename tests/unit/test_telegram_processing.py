@@ -1,5 +1,6 @@
 """Every update is processed atomically: receipt, effect, reply and offset (findings 1, 5)."""
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -15,11 +16,6 @@ from tests.telegram_world import STRANGER, TelegramWorld, telegram_world
 def world(tmp_path: Path) -> Iterator[TelegramWorld]:
     with memory_world(tmp_path / "state") as memory:
         yield telegram_world(memory)
-
-
-def all_rows(database: Database) -> str:
-    tables = database.query("SELECT name FROM sqlite_master WHERE type = 'table'")
-    return repr([database.query(f"SELECT * FROM {name}") for (name,) in tables])  # noqa: S608
 
 
 def goals(world: TelegramWorld) -> int:
@@ -41,9 +37,25 @@ def test_strangers_and_groups_are_ignored_silently(world: TelegramWorld) -> None
     assert world.messaging.next_offset() == 5
 
 
+def cells(database: Database) -> list[object]:
+    tables = database.query("SELECT name FROM sqlite_master WHERE type = 'table'")
+    return [
+        cell
+        for (name,) in tables
+        for row in database.query(f"SELECT * FROM {name}")  # noqa: S608
+        for cell in row
+    ]
+
+
 def test_stranger_ids_are_never_stored(world: TelegramWorld) -> None:
+    """No stored value is the stranger's id, and no text holds it as a whole number. (A
+    substring check matched digits inside an unrelated timestamp.)"""
     world.send(world.message("/start", user=STRANGER, chat=STRANGER))
-    assert str(STRANGER) not in all_rows(world.memory.database)
+    stored = cells(world.memory.database)
+    assert STRANGER not in stored
+    assert str(STRANGER) not in stored
+    whole = re.compile(rf"(?<![0-9]){STRANGER}(?![0-9])")
+    assert not [cell for cell in stored if isinstance(cell, str) and whole.search(cell)]
 
 
 def test_receipt_effect_reply_and_offset_commit_together(

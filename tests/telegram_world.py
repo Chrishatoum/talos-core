@@ -14,7 +14,7 @@ from tests.unit.test_application_service import SUBMISSION, Control
 from tests.unit.test_gate_service import OWNER
 
 OWNER_CHAT = 111
-STRANGER = 999
+STRANGER = 7351902468  # ten digits: cannot turn up by chance in stored values
 
 
 @dataclass
