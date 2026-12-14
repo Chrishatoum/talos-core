@@ -615,7 +615,7 @@ The minors above; Ubuntu untested; `independent_and_owner` cannot finish before 
 
 ## Phase 6: Owner approval and the draft workspace
 **Status: signed off by the owner on 2026-12-13 (commit implementation
-`b39cfa4`). Implementation complete on `quota-routing`; no merge or live-provider
+`b39cfa4`); merged into local `main` with Phase 7 on 2026-12-14. No live-provider
 enablement.**
 `docs/design/phase-6-gate.md`, `docs/design/phase-6-plan.md`.
 Tasks 1–9 provide durable review/disclosure requests, owner-authored versions, terminal-safe
@@ -632,7 +632,10 @@ The independent review found and the implementation now addresses:
   commit.
 
 ## Phase 7: Telegram PoC
-**Status: implementation complete on `phase-7`, awaiting owner sign-off. Simulated workers
+**Status: signed off by the owner on 2026-12-14 at `6028f2a` and merged into local `main`
+(fast-forward, not pushed). The owner's independent Codex run passed 151 Telegram,
+notification, control-socket and service tests. Implementation choices I-063 to I-075 and the
+deferred minor findings are accepted; Ubuntu verification moves to Phase 8. Simulated workers
 and the simulated Telegram transport only. `python-telegram-bot==22.8` is locked for the Bot
 API transport, which needs `transport = "bot-api"` and `serve --live-telegram`; it has not
 been run against Telegram. No bot token, live polling, real provider or personal data is

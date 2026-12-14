@@ -225,7 +225,7 @@ revised design and 12-task plan with three decisions and five refinements.
 | D-065 | Telegram may approve or reject a draft only through an open, unexpired request for the current version whose local presentation completed: the presentation is written and flushed, then `presented_locally_at` is recorded. Interrupted or failed output leaves it unset. Overrides and disclosures stay local (R4). | Approve only what was actually seen. |
 | D-066 | The Phase 8 contract (start command, runtime directory, health format, shutdown timing, backup exclusions, polling-offset restoration) is documented in `docs/design/phase-7-deployment-contract.md` (R5). | Phase 8 integrates against a fixed contract. |
 
-## Implementation choices made during Phase 7 (awaiting owner sign-off; I-065 and I-068 approved by the owner on 2026-12-14)
+## Implementation choices made during Phase 7 (accepted with sign-off, 2026-12-14)
 
 | ID | Choice | Rationale |
 |---|---|---|
