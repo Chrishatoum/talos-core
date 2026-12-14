@@ -11,7 +11,7 @@ from typing import Any
 
 from talos.command import control
 from talos.config import load_installation
-from talos.errors import ConflictError, TalosError
+from talos.errors import ConflictError, StateError, TalosError
 
 ADDRESS = "127.0.0.1"
 _ALLOWED = frozenset(
@@ -32,7 +32,10 @@ def perform(state: Path, data: object) -> dict[str, Any]:
     request = control.validate(data)
     if request["type"] not in _ALLOWED or request.get("override"):
         raise ConflictError("action unavailable")
-    response = control.request(state, request)
+    try:
+        response = control.request(state, request)
+    except StateError:
+        raise ConflictError("private inbox unavailable") from None
     if not response or not response.get("ok"):
         raise ConflictError("refresh the private inbox")
     return response

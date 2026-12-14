@@ -18,7 +18,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from talos.errors import WorkspaceError
+from talos.errors import StateError, WorkspaceError
+from talos.state_guard import require_no_nested_mounts
 
 _ID = re.compile(r"[0-9a-f]{32}")
 _ZERO = "0" * 40
@@ -63,6 +64,8 @@ class GitRunner:
         )
         for entry in listing.split("\0"):
             key = entry.split("\n", 1)[0].lower()
+            if key == "core.sharedrepository":
+                raise WorkspaceError("shared Git repositories cannot hold private checkpoints")
             if key.startswith(_REFUSED_PREFIXES):
                 raise WorkspaceError(
                     "the repository has a remote, include, filter or diff setting:"
@@ -218,30 +221,62 @@ class Workspace:
         Everything is checked first; a link, another user's entry or anything but a file or
         directory changes nothing. Returns the number of entries changed."""
         directory = self.goal_dir(goal_id)
-        if not directory.exists():
+        try:
+            require_no_nested_mounts(self.root.parent)
+            return self._repair_tree(directory)
+        except StateError:
+            raise WorkspaceError("workspace mount inventory could not be cleared") from None
+        except OSError:
+            raise WorkspaceError(
+                "workspace repair could not inspect or update every entry"
+            ) from None
+
+    def _repair_tree(self, directory: Path) -> int:
+        device = self.root.parent.stat().st_dev
+        if not self.root.exists():
             return 0
-        uid = os.getuid()
-        changes: list[tuple[Path, int, int]] = []
-        for path in [directory, *sorted(directory.rglob("*"))]:
+        if self.root.is_mount() or self.root.lstat().st_dev != device:
+            raise WorkspaceError("the workspace is mounted outside the state filesystem")
+        try:
+            directory.lstat()
+        except FileNotFoundError:
+            return 0
+        changes: list[tuple[Path, os.stat_result]] = []
+        pending = [directory]
+        while pending:
+            path = pending.pop()
             info = path.lstat()
             if stat.S_ISLNK(info.st_mode):
                 raise WorkspaceError("the workspace holds a symbolic link: nothing was changed")
-            if info.st_uid != uid:
+            if info.st_dev != device or path.is_mount():
+                raise WorkspaceError("the workspace holds a mount: nothing was changed")
+            if info.st_uid != os.getuid():
                 raise WorkspaceError("the workspace holds another user's entry: nothing changed")
-            if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+            if info.st_mode & 0o7000:
+                raise WorkspaceError("the workspace has special permissions: nothing was changed")
+            if stat.S_ISDIR(info.st_mode):
+                pending.extend(path.iterdir())
+            elif path == directory or not stat.S_ISREG(info.st_mode):
                 raise WorkspaceError("the workspace holds a special file: nothing was changed")
+            elif info.st_nlink != 1:
+                raise WorkspaceError("the workspace holds a hard link: nothing was changed")
             if info.st_mode & 0o077:
-                changes.append((path, info.st_ino, stat.S_IMODE(info.st_mode) & 0o700))
-        for path, inode, mode in changes:
-            flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if path.is_dir() else 0)
+                changes.append((path, info))
+        for path, before in changes:
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            if stat.S_ISDIR(before.st_mode):
+                flags |= os.O_DIRECTORY
+            descriptor = os.open(path, flags)
             try:
-                descriptor = os.open(path, flags)
-            except OSError:
-                raise WorkspaceError("a workspace entry could not be opened privately") from None
-            try:
-                if os.fstat(descriptor).st_ino != inode:
+                current = os.fstat(descriptor)
+                if (
+                    not os.path.samestat(before, current)
+                    or current.st_uid != before.st_uid
+                    or current.st_nlink != before.st_nlink
+                    or current.st_mode != before.st_mode
+                ):
                     raise WorkspaceError("the workspace changed during the repair")
-                os.fchmod(descriptor, mode)
+                os.fchmod(descriptor, before.st_mode & 0o700)
             finally:
                 os.close(descriptor)
         return len(changes)

@@ -27,6 +27,7 @@ from talos.memory.scheduling import CancelOutcome, SchedulingStore
 from talos.memory.verification import VerificationStore
 from talos.nexus.review import retry_task
 from talos.nexus.scheduler import Scheduler, Wake
+from talos.state_guard import require_active_state
 
 SOCKET_NAME = "control.sock"
 MAX_REQUEST = 8 * 1024
@@ -270,11 +271,13 @@ Handler = Callable[[dict[str, Any]], dict[str, Any]]
 
 class ControlServer:
     def __init__(self, state_root: Path, handle: Handler) -> None:
+        self._root = state_root
         self._path = socket_path(state_root)
         self._handle = handle
         self._server: asyncio.base_events.Server | None = None
 
     async def start(self) -> None:
+        require_active_state(self._root)
         if len(os.fsencode(self._path)) > MAX_SOCKET_PATH:
             raise StateError("the state path is too long for the control socket")
         directory = self._path.parent
@@ -323,6 +326,7 @@ class ControlServer:
         if not line or len(line) > MAX_REQUEST:
             return {"ok": False, "error": "the request is empty or too large"}
         try:
+            require_active_state(self._root)
             request = validate(json.loads(line))
             return {"ok": True, **self._handle(request)}
         except (ValueError, TypeError):
@@ -335,6 +339,7 @@ def request(
     state_root: Path, payload: dict[str, Any], timeout: float = 30.0
 ) -> dict[str, Any] | None:
     """Send one request to the running service. ``None`` when no service listens."""
+    require_active_state(state_root)
     path = socket_path(state_root)
     if len(os.fsencode(path)) > MAX_SOCKET_PATH:
         return None

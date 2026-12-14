@@ -1,5 +1,6 @@
 """The private per-goal workspace and its authorized Git checkpoints (R1, F4)."""
 
+import os
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -453,3 +454,34 @@ def test_repair_refuses_a_link_and_changes_nothing(world: MemoryWorld, tmp_path:
         service.repair_workspace(goal_of(world, task))
     assert (directory / ".git" / "config").stat().st_mode & 0o777 == 0o644
     assert outside.stat().st_mode & 0o777 == 0o644
+
+
+def test_repair_refuses_a_hard_link_and_changes_nothing(world: MemoryWorld, tmp_path: Path) -> None:
+    service, task, directory = checkpointed(world)
+    loosen(directory / ".git")
+    outside = tmp_path / "outside"
+    os.link(directory / ".git" / "config", outside)  # the same inode, outside the goal
+    with pytest.raises(WorkspaceError, match="hard link"):
+        service.repair_workspace(goal_of(world, task))
+    assert outside.stat().st_mode & 0o777 == 0o644
+
+
+@needs_git
+def test_git_refuses_shared_repository(world: MemoryWorld) -> None:
+    _, _, directory = checkpointed(world)
+    assert GIT is not None
+    with (directory / ".git" / "config").open("a") as config:
+        config.write("\n[core]\nsharedRepository = group\n")
+    with pytest.raises(WorkspaceError, match="shared"):
+        GitRunner(GIT).require_safe(directory)
+
+
+@needs_git
+def test_repair_refuses_nested_mount(world: MemoryWorld, monkeypatch: pytest.MonkeyPatch) -> None:
+    service, task, directory = checkpointed(world)
+    loosen(directory / ".git")
+    mounted = directory / ".git" / "objects"
+    monkeypatch.setattr(Path, "is_mount", lambda path: path == mounted)
+    with pytest.raises(WorkspaceError, match="mount"):
+        service.repair_workspace(goal_of(world, task))
+    assert (directory / ".git" / "config").stat().st_mode & 0o777 == 0o644

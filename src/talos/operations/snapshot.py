@@ -15,7 +15,7 @@ from talos.errors import StateError
 from talos.memory.database import Database, inspect_image
 from talos.models import StrictModel
 from talos.operations.paths import directory, fingerprint, read_private
-from talos.state_guard import MAINTENANCE
+from talos.state_guard import MAINTENANCE, require_no_nested_mounts
 
 MAX_STATE = 32 * 1024 * 1024
 MAX_PLAIN = 64 * 1024 * 1024
@@ -57,6 +57,10 @@ def _decode(data: str) -> bytes:
 _UNREPAIRED = (
     "a goal workspace is readable by other users: run `talos workspace repair <goal>` first"
 )
+_UNSAFE_WORKSPACE = (
+    "a goal workspace holds a link, a hard-linked or special file or another user's entry;"
+    " remove it before the backup (an editor's lock file is a common cause)"
+)
 
 
 def _shared(info: os.stat_result) -> bool:
@@ -66,16 +70,49 @@ def _shared(info: os.stat_result) -> bool:
     return regular and bool(info.st_mode & 0o077) and not info.st_mode & 0o7000
 
 
+def _unsafe(path: Path, info: os.stat_result, device: int) -> bool:
+    """Anything a snapshot refuses: another device or a mount, another owner, special
+    permission bits, anything but a file or folder, a hard-linked file."""
+    return (
+        info.st_dev != device
+        or path.is_mount()
+        or info.st_uid != os.getuid()
+        or bool(info.st_mode & 0o7077)
+        or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))
+        or (stat.S_ISREG(info.st_mode) and info.st_nlink != 1)
+    )
+
+
 def require_private_workspace(root: Path) -> None:
-    """Checked before maintenance takes its hold, so this known, repairable condition
-    refuses without inhibiting startup. Never follows links; capture re-checks under lock."""
+    """Checked before maintenance takes its hold, with the same rules the snapshot applies
+    under the hold, so known workspace conditions refuse without inhibiting startup. Never
+    follows links; capture re-checks everything under the lock (P8-09)."""
+    require_no_nested_mounts(root)
     top = root / "workspace"
-    if not top.is_dir() or top.is_symlink():
+    try:
+        info = top.lstat()
+    except FileNotFoundError:
         return
-    for parent, folders, names in os.walk(top, followlinks=False):
+    except OSError:
+        raise StateError(_UNSAFE_WORKSPACE) from None
+    device = root.stat().st_dev
+
+    def unreadable(error: OSError) -> None:
+        raise StateError(_UNSAFE_WORKSPACE) from None
+
+    if _unsafe(top, info, device):
+        raise StateError(_UNREPAIRED if _shared(info) else _UNSAFE_WORKSPACE)
+    for parent, folders, names in os.walk(top, onerror=unreadable, followlinks=False):
         for name in (*folders, *names):
-            if _shared((Path(parent) / name).lstat()):
+            path = Path(parent) / name
+            try:
+                info = path.lstat()
+            except OSError:
+                raise StateError(_UNSAFE_WORKSPACE) from None
+            if _shared(info):
                 raise StateError(_UNREPAIRED)
+            if _unsafe(path, info, device):
+                raise StateError(_UNSAFE_WORKSPACE)
 
 
 def _inventory(root: Path) -> dict[str, tuple[int, ...]]:
@@ -96,14 +133,7 @@ def _inventory(root: Path) -> dict[str, tuple[int, ...]]:
             info = path.lstat()
             if name.startswith("workspace/") and _shared(info):
                 raise StateError(_UNREPAIRED)
-            if (
-                info.st_dev != device
-                or path.is_mount()
-                or info.st_uid != os.getuid()
-                or info.st_mode & 0o7077
-                or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))
-                or (stat.S_ISREG(info.st_mode) and info.st_nlink != 1)
-            ):
+            if _unsafe(path, info, device):
                 raise StateError("snapshot tree contains unsafe entries")
             found[name] = fingerprint(info)
             if len(found) > MAX_ENTRIES:
@@ -111,18 +141,7 @@ def _inventory(root: Path) -> dict[str, tuple[int, ...]]:
             if stat.S_ISDIR(info.st_mode):
                 visit(path, depth + 1)
 
-    # st_dev alone cannot detect Linux bind mounts. Reject mountinfo entries too.
-    mountinfo = Path("/proc/self/mountinfo")
-    if mountinfo.exists():
-        for line in mountinfo.read_text().splitlines():
-            fields = line.split()
-            if len(fields) < 6:
-                raise StateError("mount inventory is invalid")
-            mount = fields[4]
-            for escaped, decoded in (("\\040", " "), ("\\011", "\t"), ("\\134", "\\")):
-                mount = mount.replace(escaped, decoded)
-            if Path(mount).is_relative_to(root) and Path(mount) != root:
-                raise StateError("snapshot tree contains a mount")
+    require_no_nested_mounts(root)
     visit(root, 0)
     return found
 

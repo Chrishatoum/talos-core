@@ -7,6 +7,7 @@ or quarantined state."""
 
 import asyncio
 import hashlib
+import os
 import socket
 import sqlite3
 from collections.abc import Iterator
@@ -251,3 +252,58 @@ def test_an_older_shared_repository_is_refused_until_repaired(layout: Layout) ->
     memory.close()
     backup(layout.state, output, prepared.keys / "recovery", RELEASE)
     assert output.exists()
+
+
+@needs_git
+@pytest.mark.parametrize("entry", ["editor lock link", "hard link", "folder link"])
+def test_unsafe_workspace_entries_refuse_without_holding_state(layout: Layout, entry: str) -> None:
+    prepared = prepare(layout)
+    goal = layout.state / "workspace" / prepared.goal
+    if entry == "editor lock link":  # as Emacs leaves beside a file being edited
+        (goal / f".#{prepared.task}.md").symlink_to("owner@host.12345")
+    elif entry == "hard link":
+        os.link(goal / f"{prepared.task}.md", layout.state.parent / "elsewhere.md")
+    else:
+        (goal / "linked").symlink_to(layout.state.parent, target_is_directory=True)
+    output = prepared.backups / "snapshot"
+
+    with pytest.raises(StateError, match="goal workspace"):
+        backup(layout.state, output, prepared.keys / "recovery", RELEASE)
+    assert not output.exists()
+    assert not (layout.state / MAINTENANCE).exists(), "a known refusal must not hold state"
+
+
+@pytest.mark.parametrize("marker", [MAINTENANCE, QUARANTINE])
+def test_live_socket_refuses_marked_state(layout: Layout, marker: str) -> None:
+    from talos.command import control
+
+    async def scenario() -> None:
+        runtime = layout.state / "runtime"
+        runtime.mkdir(mode=0o700)
+        calls: list[object] = []
+
+        def handle(payload: object) -> dict[str, str]:
+            calls.append(payload)
+            return {"text": "unexpected"}
+
+        server = control.ControlServer(layout.state, handle)
+        await server.start()
+        try:
+            (layout.state / marker).write_text("synthetic")
+            reader, writer = await asyncio.open_unix_connection(
+                str(control.socket_path(layout.state))
+            )
+            try:
+                writer.write(b'{"type":"review_inbox"}\n')
+                await writer.drain()
+                assert b"inhibited or quarantined" in await asyncio.wait_for(reader.read(), 3)
+            finally:
+                writer.close()
+                await writer.wait_closed()
+            assert not calls
+            with pytest.raises(StateError, match="inhibited or quarantined"):
+                await asyncio.to_thread(control.request, layout.state, {"type": "review_inbox"})
+        finally:
+            await server.close()
+
+    asyncio.run(scenario())
