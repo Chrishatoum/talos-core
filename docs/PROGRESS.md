@@ -664,6 +664,21 @@ in `75067e1`: shutdown blocked by the outbox's rate-limit sleeps; a stale offset
 week; urgent notices held back by the hourly cap and a starved summary; 10-second progress
 interval; notifications to a chat that is not an allowed user's private chat (I-072 to I-075).
 
+### Test results (2026-12-14, macOS, fresh clone of `9ae656d`, empty uv cache)
+| Check | Result |
+|---|---|
+| Full suite, Python 3.12.13 and 3.14.10 | 1708 passed on each |
+| ruff, format, strict mypy, `git diff --check` against `main` | clean |
+| Restart, crash, end-to-end, control-socket and serve tests, 20 runs | 48 passed each time |
+| Combined Telegram suite (155 tests, 14 files), forward, reversed and 5 shuffled orders, at `75067e1` | 155 passed each time |
+| Breakage checks: receipt before effect, disclosure callback, unconfirmed presentation, health file in `runs/`, reply text in the outbox, no length cap, stranger id stored | each fails a named test |
+
+A flaky test was found by the repeated runs and fixed in `5b7eeef`: the stranger-id check
+matched the digits `999` inside an unrelated timestamp (about 1 run in 20). It now compares
+stored values exactly. The owner's Codex run reported `test_duplicate_repeats_no_effect`
+failing in the combined suite; it passes in every order at `75067e1` and later. A temporary,
+never committed working-tree change failed that test with the same assertion.
+
 ### Deferred issues (minor)
 - A storage error other than a conflict while processing one update stops the service and
   repeats on restart; nothing logs which component stopped.
