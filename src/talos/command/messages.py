@@ -151,20 +151,39 @@ HELP_TEXT = "\n".join(
 )
 
 
+_MENU = (
+    ("My tasks", "menu:tasks"),
+    ("Review inbox", "menu:approvals"),
+    ("Status", "menu:status"),
+    ("History", "menu:history"),
+    ("Workers", "menu:workers"),
+    ("Usage", "menu:limits"),
+)
+
+
 def _start(p: dict[str, Any]) -> Rendered:
     return Rendered(
-        "TALOS, your private assistant.\n"
-        "Send /task with what you need. I plan it, run it on the workers you allow, have it\n"
-        "reviewed, and tell you when a draft waits for you. Drafts stay on your computer:\n"
-        "read them with talos draft show, then approve here or there.\n\n" + HELP_TEXT
+        "TALOS · Simulated workers\n\n"
+        "Try /task Plan a practice exam\n"
+        "Use sample text only. Open your private inbox to read drafts and review sharing.",
+        _MENU,
     )
+
+
+def _plain_status(status: str) -> str:
+    if "awaiting_approval" in status:
+        return "Sharing permission needed · open your private inbox"
+    if "awaiting your approval" in status:
+        return status + " · open your private inbox"
+    return status
 
 
 def _submitted(p: dict[str, Any]) -> Rendered:
     return Rendered(
         "📋 Task submitted\n"
-        f"Task {short(p['task_id'])} · goal {short(p['goal_id'])}\n"
-        f"Label {p['classification']} · {_LEVELS[p['level']]}"
+        f"Task {short(p['task_id'])} · simulated workers\n"
+        f"{p['classification']} · {_LEVELS[p['level']]}",
+        _MENU[:2],
     )
 
 
@@ -181,7 +200,9 @@ def _status(p: dict[str, Any]) -> Rendered:
 
 
 def _task_lines(p: dict[str, Any]) -> list[str]:
-    return [f"• {short(e['task_id'])} {e['status']}" for e in p["entries"]] + _more(p["more"])
+    return [f"• {short(e['task_id'])} {_plain_status(e['status'])}" for e in p["entries"]] + _more(
+        p["more"]
+    )
 
 
 def _tasks(p: dict[str, Any]) -> Rendered:
@@ -227,20 +248,27 @@ def approval_buttons(request_id: str, code: str) -> tuple[tuple[str, str], ...]:
     return ((f"Approve {code[:6]}", f"a:{request_id}:{code}"), ("Reject", f"r:{request_id}:{code}"))
 
 
+def _decision_buttons(e: dict[str, Any], count: int) -> tuple[tuple[str, str], ...]:
+    pair = approval_buttons(e["request_id"], e["code"])
+    if count == 1:
+        return pair
+    return tuple((f"{label.split()[0]} {short(e['task_id'])}", data) for label, data in pair)
+
+
 def _approvals(p: dict[str, Any]) -> Rendered:
     if not p["entries"]:
         return Rendered("Nothing waits for you.")
     lines = ["Waiting for you"]
     buttons: list[tuple[str, str]] = []
     for e in p["entries"]:
-        lines.append(f"• {short(e['task_id'])} {e['status']}")
+        lines.append(f"• {short(e['task_id'])} {_plain_status(e['status'])}")
         if e["kind"] == "disclosure":
-            lines.append(f"  approve locally: talos disclosure show {e['task_id']}")
+            lines.append("  Review sharing in your private inbox.")
         elif e["remote"]:
             lines.append(f"  presented locally, expires {_when(e['expires_at'])}")
-            buttons.extend(approval_buttons(e["request_id"], e["code"]))
+            buttons.extend(_decision_buttons(e, len(p["entries"])))
         else:
-            lines.append(f"  read it first: talos draft show {e['task_id']}")
+            lines.append("  Read in your private inbox or use talos draft show.")
     return Rendered("\n".join(lines + _more(p["more"])), tuple(buttons))
 
 
@@ -268,11 +296,13 @@ def _events(p: dict[str, Any]) -> Rendered:
     lines = [f"Goal {short(p['goal_id'])}"]
     buttons: list[tuple[str, str]] = []
     for e in p["entries"]:
-        lines.append(f"{_EVENT_ICONS[e['event']]} {short(e['task_id'])} {e['status']}")
+        lines.append(
+            f"{_EVENT_ICONS[e['event']]} {short(e['task_id'])} {_plain_status(e['status'])}"
+        )
         if e.get("criteria"):
             lines.append(f"   Verification: {e['criteria']}")
         if e.get("request_id") and e.get("code"):
-            buttons.extend(approval_buttons(e["request_id"], e["code"]))
+            buttons.extend(_decision_buttons(e, len(p["entries"])))
     return Rendered("\n".join(lines + _more(p.get("more", 0))), tuple(buttons))
 
 
@@ -315,7 +345,13 @@ def render(template: str, params: str) -> Rendered:
     text = rendered.text
     if len(text) > MAX_MESSAGE_CHARS:
         text = text[: MAX_MESSAGE_CHARS - 2] + "\n…"
-    return Rendered(text, rendered.buttons)
+    if rendered.buttons:
+        return Rendered(text, rendered.buttons)
+    if template == Template.STATUS:
+        return Rendered(text, _MENU)
+    if template == Template.APPROVALS and json.loads(params)["entries"]:
+        return Rendered(text)
+    return Rendered(text, (("Home", "menu:start"), ("Review inbox", "menu:approvals")))
 
 
 # -- refusals ----------------------------------------------------------------------------------

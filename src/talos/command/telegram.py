@@ -265,6 +265,11 @@ class TelegramInterface:
     # -- callbacks ------------------------------------------------------------------------
 
     def _callback(self, data: str) -> _Reply:
+        if data in {
+            f"menu:{name}"
+            for name in ("start", "tasks", "status", "history", "approvals", "workers", "limits")
+        }:
+            return self._commands["/" + data[5:]]("")
         parts = data.split(":")
         if len(parts) != 3 or parts[0] not in _CALLBACK:
             if parts and parts[0] in ("d", "disclosure"):

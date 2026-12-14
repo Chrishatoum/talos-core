@@ -93,6 +93,9 @@ class DisclosureGate:
         self._verification = VerificationStore(memory.database, memory.content, clock)
 
     def show(self, task_id: str, grant_hours: int = 24) -> str:
+        return self.present(task_id, grant_hours)[0]
+
+    def present(self, task_id: str, grant_hours: int) -> tuple[str, str, str]:
         if not 1 <= grant_hours <= MAX_GRANT_HOURS:
             raise ConflictError(f"grants last from 1 to {MAX_GRANT_HOURS} hours")
         self._owns(task_id)
@@ -119,7 +122,11 @@ class DisclosureGate:
                 for i, (item, need) in enumerate(zip(shown.request.items, needs, strict=True))
             ),
         )
-        return self._describe(task_id, facts, shown, needs, request_id, now + REQUEST_TTL)
+        return (
+            self._describe(task_id, facts, shown, needs, request_id, now + REQUEST_TTL),
+            request_id,
+            shown.digest[:12],
+        )
 
     def approve(self, request_id: str, code: str) -> tuple[str, ...]:
         row = self._checked(request_id, code)

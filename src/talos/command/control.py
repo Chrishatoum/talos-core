@@ -44,6 +44,9 @@ _FIELDS: dict[str, frozenset[str]] = {
     "disclosure_approve": frozenset({"request", "code"}),
     "disclosure_reject": frozenset({"request", "code"}),
     "review_inbox": frozenset(),
+    "draft_card": frozenset({"task"}),
+    "review_cards": frozenset(),
+    "sharing_card": frozenset({"task", "grant_hours"}),
     "task_cancel": frozenset({"task"}),
     "task_retry": frozenset({"task"}),
     "task_abandon": frozenset({"task"}),
@@ -200,6 +203,18 @@ def owner_command(
     if kind == "disclosure_reject":
         gate.reject_disclosure(request["request"], request["code"])
         return {"text": f"rejected {request['request']}: the task keeps waiting"}
+    if kind == "draft_card":
+        text, request_id, code, override = gate.draft_card(request["task"])
+        return {"text": text, "request_id": request_id, "code": code, "override": override}
+    if kind == "review_cards":
+        return {
+            "entries": [
+                {"task": e.task_id, "kind": e.kind, "status": e.status} for e in gate.inbox()
+            ]
+        }
+    if kind == "sharing_card":
+        text, request_id, code = gate.present_disclosure(request["task"], request["grant_hours"])
+        return {"text": text, "request_id": request_id, "code": code}
     if kind == "review_inbox":
         return {"text": _inbox(gate)}
     if kind == "task_retry":

@@ -709,3 +709,13 @@ approves.
   quota, scheduler and router suite passed 50 tests, including 13 quota cases.
   Ruff, formatting and strict mypy passed for the changed Python files.
 - Trusted Python wiring only. No live usage source or shared-account accounting.
+
+## 2026-12-14 — Phone review prototype
+
+Separate phone-review branch from Phase 7. Telegram navigation, loopback browser
+inbox with an ephemeral access key, grant duration selection, explicit read
+confirmation and synthetic Mac demo. The existing local decision rules remain.
+Full suite passed 1,713 tests. Ruff, formatting and strict mypy passed. A separate
+375px headless Chrome drill on the final page completed simulated disclosure,
+independent review and draft acceptance. Physical phones, remote tunneling and
+live Telegram were not tested. Independent review required before deployment.

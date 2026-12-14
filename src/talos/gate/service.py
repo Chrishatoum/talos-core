@@ -77,7 +77,14 @@ class GateService:
         """The header, the change from the previous version and the sanitized draft, and the
         review request it opens. Showing the current version of a draft waiting for the owner
         presents it for a decision; Telegram may decide it only after ``confirm_presented``."""
+        text, request_id, _, _ = self.draft_card(task_id, version)
+        return text, request_id
+
+    def draft_card(
+        self, task_id: str, version: int | None = None
+    ) -> tuple[str, str | None, str | None, bool]:
         request_id: str | None = None
+        code: str | None = None
         versions = self._versions(task_id)
         chosen = self._pick(versions, version)
         facts = self._scheduling.facts(task_id)
@@ -94,6 +101,7 @@ class GateService:
         if current and facts.acceptance in WAITING_FOR_OWNER:
             request = self._approvals.present(task_id)
             request_id = request.request_id
+            code = request.code
             expires = parse_time(request.expires_at).astimezone().strftime("%Y-%m-%d %H:%M %Z")
             lines.append(
                 f"review request {request.request_id}  code {request.code}  expires {expires}"
@@ -115,7 +123,7 @@ class GateService:
         lines.append("")
         lines.append(f"--- draft v{chosen.number} ---")
         lines.append(sanitize(data))
-        return "\n".join(lines), request_id
+        return "\n".join(lines), request_id, code, facts.acceptance in OVERRIDDEN
 
     def diff(self, task_id: str, from_: int | None, to: int | None) -> str:
         versions = self._versions(task_id)
@@ -160,6 +168,9 @@ class GateService:
 
     def show_disclosure(self, task_id: str, grant_hours: int = 24) -> str:
         return self._disclosure.show(task_id, grant_hours)
+
+    def present_disclosure(self, task_id: str, hours: int) -> tuple[str, str, str]:
+        return self._disclosure.present(task_id, hours)
 
     def approve_disclosure(self, request_id: str, code: str) -> tuple[str, ...]:
         return self._disclosure.approve(request_id, code)

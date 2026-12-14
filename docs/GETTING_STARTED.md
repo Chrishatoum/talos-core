@@ -137,3 +137,60 @@ A check that a group is gone says nothing about a process that left the group.
 If a release fails because the working directory cannot be removed (for example a file locked
 with `chflags uchg`), the run stays held and nothing is logged. With TALOS stopped, inspect
 `work/<run id>` under the state root, make it removable, and run the release again.
+
+## The private review inbox (experimental, synthetic tasks only)
+
+### Try it on a Mac
+
+Double-click **Try TALOS.command** from this checkout in Finder. The launcher
+uses this checkout's development environment, or the adjacent talos-core
+environment when running in a sibling worktree. Otherwise it tries an offline
+locked uv run. You can also use `uv run python -m tests.tools.phone_demo`.
+
+The demo opens a local browser page with disposable sample data. Paste the
+temporary inbox key from the demo terminal into the page. The key is separate
+from your bot token. Select **Review sharing**, read the items and grant scope,
+then choose **Allow sharing**. Open **Read draft** after the simulated review,
+and choose **Approve draft** or **Reject**. The demo does not connect to a phone.
+Ctrl+C in the demo terminal removes the temporary state.
+
+### Alongside a running service
+
+Both the service and inbox must use this version of TALOS and the same private
+configuration. Start one service only. Never run two pollers against one bot.
+Open a second private terminal and run:
+
+```sh
+uv run python -m talos.command.inbox --config <config>
+```
+
+Open http://127.0.0.1:8765 in a private browser window. Enter the random access
+key shown in that terminal. Use only a trusted device. Anyone with the key and
+access to that listener can read and decide pending items. It remains valid
+until the inbox process stops. The page locks after ten idle minutes. Stop the
+inbox with Ctrl+C to invalidate the key. No browser storage or Telegram message
+is used to persist the key.
+
+The listener binds only to the Mac's loopback interface. A phone cannot reach
+that address directly. For phone testing use an authenticated private SSH tunnel
+forwarding the phone's 127.0.0.1:8765 to the Mac's 127.0.0.1:8765. No tunnel is
+installed or started here. Never publish this page, bind it to a LAN interface,
+send the key in a chat or expose the TALOS control socket.
+
+### Daily use
+
+- Send `/start` for the menu and `/task` with synthetic text to submit work.
+  Open **My tasks** or **Review inbox** to follow it.
+- Sharing decisions stay in the private inbox. Check the destination, purpose,
+  exact items and listed permissions. Choose an hour, day, week or 30 days.
+  A reusable internal grant covers matching future items until expiry.
+  Confidential grants remain single-use. Changing the duration supersedes the
+  open request. No permission is issued until you confirm.
+- Read drafts and diffs privately. Approve or reject there, or select
+  **I’ve read it · decide in Telegram** and open **Review inbox** in Telegram.
+  Failed reviews requiring overrides still need the local CLI.
+- For a low-risk synthetic test setup, the existing owner-controlled
+  `[telegram.submission]` setting `review_level = "independent"` accepts a
+  passing independent review automatically. This applies to every new task
+  under that configuration. Keep `independent_and_owner` for mixed work.
+  Neither setting changes disclosure policy. The default stays unchanged.
