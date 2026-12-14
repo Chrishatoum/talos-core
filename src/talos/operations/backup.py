@@ -16,7 +16,7 @@ from talos.errors import StateError
 from talos.files import sync_directory
 from talos.operations.maintenance import stopped_state
 from talos.operations.paths import create_private, directory, read_private
-from talos.operations.snapshot import MAX_PLAIN, capture, validate
+from talos.operations.snapshot import MAX_PLAIN, capture, require_private_workspace, validate
 from talos.state_guard import QUARANTINE
 
 MAGIC = b"TALOS-BACKUP-1\x00"
@@ -83,6 +83,7 @@ def backup(root: Path, destination: Path, key_file: Path, release: str) -> None:
     _separate(root, key_file.parent)
     _separate(destination.parent, key_file.parent)
     key = _key(key_file)
+    require_private_workspace(root)
     with stopped_state(root) as database:
         plaintext = capture(root, database, release)
         initial = validate(plaintext, release)

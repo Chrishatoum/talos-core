@@ -185,12 +185,18 @@ class Server:
         config = installation.config
         state = installation.roots.state
         owner = str(config.owner_id)
-        runtime_dir(state)
         workspace = Workspace(state / "workspace", None)
         memory = open_memory(state, self._clock, cleanup=workspace.remove_goal_dir)
         try:
             ledger = RunLedger.open(state)
         except BaseException:
+            memory.close()
+            raise
+        try:
+            # Only after the state guard accepted the state: held state gets no runtime files.
+            runtime_dir(state)
+        except BaseException:
+            ledger.close()
             memory.close()
             raise
         registry = simulated_registry(config.domains, config.categories)

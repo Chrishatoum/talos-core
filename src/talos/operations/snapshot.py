@@ -20,8 +20,9 @@ from talos.state_guard import MAINTENANCE
 MAX_STATE = 32 * 1024 * 1024
 MAX_PLAIN = 64 * 1024 * 1024
 MAX_ENTRIES = 10000
-ROOTS = {"memory", "runs", "work"}
-EXCLUDED = {"memory/lock", "runs/lock", MAINTENANCE}
+ROOTS = {"memory", "runs", "work", "workspace"}
+# runtime/ holds the live socket and health file: never captured, never restored.
+EXCLUDED = {"memory/lock", "runs/lock", "runtime", MAINTENANCE}
 
 
 class Entry(StrictModel):
@@ -53,6 +54,30 @@ def _decode(data: str) -> bytes:
         raise StateError("snapshot payload is invalid") from None
 
 
+_UNREPAIRED = (
+    "a goal workspace is readable by other users: run `talos workspace repair <goal>` first"
+)
+
+
+def _shared(info: os.stat_result) -> bool:
+    """Group/other access on a plain file or folder: how Git wrote files before the
+    owner-only umask. Links and special files fall through to the general refusal."""
+    regular = stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)
+    return regular and bool(info.st_mode & 0o077) and not info.st_mode & 0o7000
+
+
+def require_private_workspace(root: Path) -> None:
+    """Checked before maintenance takes its hold, so this known, repairable condition
+    refuses without inhibiting startup. Never follows links; capture re-checks under lock."""
+    top = root / "workspace"
+    if not top.is_dir() or top.is_symlink():
+        return
+    for parent, folders, names in os.walk(top, followlinks=False):
+        for name in (*folders, *names):
+            if _shared((Path(parent) / name).lstat()):
+                raise StateError(_UNREPAIRED)
+
+
 def _inventory(root: Path) -> dict[str, tuple[int, ...]]:
     """Reject links, mounted trees and special files before reading any payload."""
     directory(root)
@@ -69,6 +94,8 @@ def _inventory(root: Path) -> dict[str, tuple[int, ...]]:
             if name.split("/")[0] not in ROOTS:
                 raise StateError("snapshot contains an unsupported state directory")
             info = path.lstat()
+            if name.startswith("workspace/") and _shared(info):
+                raise StateError(_UNREPAIRED)
             if (
                 info.st_dev != device
                 or path.is_mount()
