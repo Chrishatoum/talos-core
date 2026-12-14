@@ -264,6 +264,9 @@ class Server:
         stopping = asyncio.Event()
         crashed = False
         try:
+            start = getattr(self._transport, "start", None)
+            if start is not None:
+                await start()
             self._health("running")
             workers: list[asyncio.Task[None]] = [
                 asyncio.create_task(parts.scheduler.run(), name="scheduler"),
@@ -285,6 +288,10 @@ class Server:
             waiter.cancel()
             await self._shutdown(parts, stopping, force, workers, loops)
         finally:
+            close = getattr(self._transport, "close", None)
+            if close is not None:
+                with contextlib.suppress(Exception):
+                    await close()
             self._health("stopped")
             parts.ledger.close()
             parts.memory.close()
@@ -418,7 +425,12 @@ def build_transport(
 
 
 def _bot_api(token_file: Path | None) -> TelegramTransport:
-    raise ConfigError("the Bot API transport is not available in this build")
+    from talos.command.botapi import BotApiTransport
+    from talos.command.setup import read_token
+
+    if token_file is None:
+        raise ConfigError("telegram.token_file is required for the bot-api transport")
+    return BotApiTransport(read_token(token_file))
 
 
 def run_serve(installation: Installation, *, console: bool = False, live: bool = False) -> int:

@@ -215,3 +215,19 @@ def test_telegram_setup_command_prints_no_token(
     assert "allowed_user_ids = [777]" in captured.out
     config_text = path.read_text()
     assert token not in config_text
+
+
+def test_both_switches_build_the_bot_api_transport_without_contacting(layout: Layout) -> None:
+    from talos.command.botapi import BotApiTransport
+    from talos.serve import build_transport
+
+    token = layout.config / "telegram-token"
+    token.write_text("123456789:" + "Z" * 35 + "\n")
+    token.chmod(0o600)
+    text = serve_config(layout).replace(
+        "[telegram]\n", f'[telegram]\ntransport = "bot-api"\ntoken_file = "{token}"\n'
+    )
+    live = load_installation(layout.write_config(text), package_dir=layout.package)
+    built = build_transport(live, console=False, live=True)
+    assert isinstance(built, BotApiTransport)
+    assert "Z" * 35 not in repr(built)

@@ -316,3 +316,9 @@ def test_memory_does_not_import_gate() -> None:
 )
 def test_council_rule_detects_a_violation(source: str) -> None:
     assert council_violations([("levels.py", ast.parse(source))]) == {"levels.py"}
+
+
+def test_only_the_bot_api_transport_imports_telegram() -> None:
+    """Phase 7: python-telegram-bot is an HTTP client behind one adapter (D-063)."""
+    sources = [(path.name, tree) for path, tree in trees(SRC)]
+    assert importers_of(sources, ("telegram",)) == {"botapi.py"}
