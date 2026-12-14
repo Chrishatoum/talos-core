@@ -138,3 +138,32 @@ def test_no_incoming_text_is_stored_in_messaging_tables(world: TelegramWorld) ->
     for table in ("telegram_updates", "telegram_outbox", "telegram_state"):
         dump = repr(world.memory.database.query(f"SELECT * FROM {table}"))  # noqa: S608
         assert "marker" not in dump
+
+
+def test_outbox_rows_hold_parameters_never_rendered_text(world: TelegramWorld) -> None:
+    """R3: a reply is stored as its template and plain parameters; the text is rendered only
+    when it is sent."""
+    import json
+
+    from talos.command.messages import HELP_TEXT, Template, encode, render
+
+    for command in ("/help", "/start", "/status", "/tasks"):
+        world.send(world.message(command))
+    rows = world.memory.database.query("SELECT template, params FROM telegram_outbox")
+    assert len(rows) == 4
+    for template, params in rows:
+        decoded = json.loads(str(params))
+        assert encode(Template(str(template)), decoded) == params
+        rendered = render(str(template), str(params)).text
+        assert rendered not in str(params)
+    assert HELP_TEXT.splitlines()[0] not in repr(rows)
+
+
+def test_a_reply_longer_than_telegram_allows_is_capped() -> None:
+    from talos.command.messages import Template, encode, render
+
+    entries = [{"task_id": f"{n:032x}", "status": "s" * 200} for n in range(50)]
+    params = encode(Template.TASKS, {"entries": entries, "more": 0})
+    text = render(Template.TASKS.value, params).text
+    assert len(text) <= MAX_MESSAGE_CHARS
+    assert text.endswith("…")

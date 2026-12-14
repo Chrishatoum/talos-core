@@ -27,14 +27,22 @@ class SimulatedTransport:
         """Number new updates after the stored offset, as Telegram would."""
         self._ids = itertools.count(max(offset, 1))
 
-    def type_message(self, text: str) -> None:
+    def type_message(
+        self,
+        text: str,
+        *,
+        user_id: int | None = None,
+        chat_id: int | None = None,
+        chat_type: str = "private",
+    ) -> None:
+        """A message from the owner, unless another sender is named (tests send strangers)."""
         self._queue.put_nowait(
             TelegramUpdate(
                 update_id=next(self._ids),
                 kind="message",
-                user_id=self._owner,
-                chat_id=self._owner,
-                chat_type="private",
+                user_id=self._owner if user_id is None else user_id,
+                chat_id=self._owner if chat_id is None else chat_id,
+                chat_type=chat_type,
                 text=text,
             )
         )

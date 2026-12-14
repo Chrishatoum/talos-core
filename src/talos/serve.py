@@ -42,6 +42,7 @@ from talos.gate.service import GateService
 from talos.gate.workspace import GitRunner, Workspace, find_git
 from talos.memory.messaging import MessagingStore
 from talos.memory.recovery import Memory, open_memory
+from talos.memory.retention import purge_messaging
 from talos.memory.scheduling import SchedulingStore
 from talos.memory.verification import VerificationStore
 from talos.nexus.scheduler import Scheduler
@@ -51,6 +52,7 @@ from talos.sentinel.registry import PolicyRegistry
 from talos.service import ApplicationService
 from talos.vault.gateway import VaultReader
 
+PRUNE_INTERVAL = timedelta(days=1)
 HEALTH_FORMAT = 1
 HEALTH_FILE = "serve-health.json"
 HEALTH_INTERVAL = 15.0
@@ -170,6 +172,7 @@ class Server:
         self._started = clock()
         self._last_poll_ok: datetime | None = None
         self._last_poll_error: datetime | None = None
+        self._last_prune: datetime | None = None
         self.parts: _Parts | None = None
         self.ready = asyncio.Event()
 
@@ -395,7 +398,19 @@ class Server:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stopping.wait(), self._health_interval)
             if not stopping.is_set():
+                self._prune()
                 self._health("running")
+
+    def _prune(self) -> None:
+        """Messaging records once a day; content and history stay a manual purge."""
+        parts = self.parts
+        now = self._clock()
+        if parts is None or (
+            self._last_prune is not None and now - self._last_prune < PRUNE_INTERVAL
+        ):
+            return
+        self._last_prune = now
+        purge_messaging(parts.memory.database, now)
 
     def _health(self, state: str) -> None:
         parts = self.parts

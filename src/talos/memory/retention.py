@@ -3,6 +3,8 @@
 A goal has ended when it has tasks and every one of them is ``draft_ready``, ``cancelled`` or
 ``abandoned``; it ended when the last of them did. Unfinished goals, and goals with an
 interrupted task, are never touched. Spent and revoked grant ids are kept for good.
+Telegram receipts, and outbox rows that were sent or failed, are kept for seven days; an
+outbox row still waiting to be sent is never removed, and the polling offset is kept apart.
 Deleted content is not securely erased: copies may remain on disk or in backups.
 """
 
@@ -16,6 +18,7 @@ from talos.memory.records import parse_time
 
 CONTENT_AGE = timedelta(days=30)
 HISTORY_AGE = timedelta(days=180)
+MESSAGING_AGE = timedelta(days=7)
 _ENDED = frozenset({"draft_ready", "cancelled", "abandoned"})
 _WAITING_FOR_OWNER = frozenset(
     {"awaiting_owner", "review_failed", "review_inconclusive", "review_incomplete"}
@@ -27,6 +30,8 @@ class PurgeReport:
     content_removed: int
     """Content files deleted by this run."""
     goals_removed: int
+    messages_removed: int = 0
+    """Telegram receipts and finished outbox rows removed."""
 
 
 def _ended_goals(database: Database) -> dict[str, datetime]:
@@ -131,4 +136,33 @@ def purge(
             " AND digest NOT IN (SELECT corrections_digest FROM verifications"
             " WHERE corrections_digest IS NOT NULL)"
         )
-    return PurgeReport(content_removed=deleted, goals_removed=len(old_history))
+    return PurgeReport(
+        content_removed=deleted,
+        goals_removed=len(old_history),
+        messages_removed=purge_messaging(database, now),
+    )
+
+
+def purge_messaging(database: Database, now: datetime, age: timedelta = MESSAGING_AGE) -> int:
+    """Remove receipts older than ``age`` and outbox rows sent or failed longer ago.
+    Telegram keeps an unconfirmed update for 24 hours, so an older receipt cannot meet a
+    redelivery; the durable offset in ``telegram_state`` is never touched."""
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise StateError("the purge time must be timezone-aware")
+    cutoff = now - age
+    removed = 0
+    with database.transaction():
+        for update_id, received in database.query(
+            "SELECT update_id, received_at FROM telegram_updates"
+        ):
+            if parse_time(received) <= cutoff:
+                database.execute("DELETE FROM telegram_updates WHERE update_id = ?", (update_id,))
+                removed += 1
+        for outbox_id, ended in database.query(
+            "SELECT outbox_id, coalesce(sent_at, failed_at) FROM telegram_outbox"
+            " WHERE sent_at IS NOT NULL OR failed_at IS NOT NULL"
+        ):
+            if parse_time(ended) <= cutoff:
+                database.execute("DELETE FROM telegram_outbox WHERE outbox_id = ?", (outbox_id,))
+                removed += 1
+    return removed

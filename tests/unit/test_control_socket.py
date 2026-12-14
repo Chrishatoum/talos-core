@@ -3,21 +3,28 @@
 import asyncio
 import io
 import os
-import re
 import socket
 import stat
 from collections.abc import Iterator
 
 import pytest
 
-from talos.__main__ import main
 from talos.command import control
-from talos.command.messages import approval_buttons
 from talos.config import Installation
 from talos.errors import ConflictError, StateError
 from talos.memory.recovery import open_memory
 from tests.layout import Layout
-from tests.serve_world import Running, installation, running, short_layout
+from tests.serve_world import (
+    awaiting_owner,
+    cli,
+    in_thread,
+    installation,
+    presented,
+    press_approve,
+    query,
+    running,
+    short_layout,
+)
 from tests.unit.test_gate_service import awaiting, owner_config
 from tests.unit.test_task_commands import world_of
 
@@ -27,76 +34,6 @@ def layout() -> Iterator[Layout]:
     """Socket paths must be short, so these tests use a short temporary directory."""
     with short_layout() as built:
         yield built
-
-
-def cli(layout: Layout, *arguments: str) -> int:
-    config = str(layout.config / "talos.toml")
-    return main([*arguments, "--config", config], env={}, package_dir=layout.package)
-
-
-async def in_thread(layout: Layout, *arguments: str) -> int:
-    """The CLI blocks on the socket, so it runs beside the service's event loop."""
-    return await asyncio.to_thread(cli, layout, *arguments)
-
-
-def query(run: Running, sql: str) -> list[tuple[object, ...]]:
-    assert run.server.parts is not None
-    return run.server.parts.memory.database.query(sql)
-
-
-async def awaiting_owner(run: Running, layout: Layout, capsys: pytest.CaptureFixture[str]) -> str:
-    """Submit through Telegram, approve each disclosure locally through the socket, and return
-    the writer once its verified draft waits for the owner."""
-    run.transport.type_message("/task synthetic plan for a week")
-    approved: set[str] = set()
-
-    def writer_waits() -> bool:
-        return query(run, "SELECT acceptance FROM tasks WHERE kind = 'work'") == [
-            ("awaiting_owner",)
-        ]
-
-    async def wait_for_a_decision() -> None:
-        while not writer_waits() and not [
-            row
-            for row in query(
-                run, "SELECT task_id FROM tasks WHERE wait_reason = 'awaiting_approval'"
-            )
-            if str(row[0]) not in approved
-        ]:
-            await asyncio.sleep(0.01)
-
-    for _ in range(4):
-        await asyncio.wait_for(wait_for_a_decision(), 10)
-        if writer_waits():
-            break
-        for (task,) in query(
-            run, "SELECT task_id FROM tasks WHERE wait_reason = 'awaiting_approval'"
-        ):
-            if str(task) in approved:
-                continue
-            capsys.readouterr()
-            assert await in_thread(layout, "disclosure", "show", str(task)) == 0
-            shown = re.search(
-                r"disclosure request ([0-9a-f]{32})  code ([0-9a-f]{12})", capsys.readouterr().out
-            )
-            assert shown is not None
-            assert await in_thread(layout, "disclosure", "approve", *shown.groups()) == 0
-            approved.add(str(task))
-    await run.until(writer_waits, 10)
-    return str(query(run, "SELECT task_id FROM tasks WHERE kind = 'work'")[0][0])
-
-
-def presented(run: Running) -> list[tuple[object, ...]]:
-    return query(run, "SELECT request_id, presented_locally_at FROM review_requests")
-
-
-def press_approve(run: Running) -> None:
-    """The Approve button exactly as TALOS builds it for the open request."""
-    [(request_id, digest)] = query(
-        run, "SELECT request_id, digest FROM review_requests WHERE state = 'open'"
-    )
-    [(_, data), _reject] = approval_buttons(str(request_id), str(digest)[:12])
-    run.transport.press(data)
 
 
 def serve(layout: Layout) -> Installation:

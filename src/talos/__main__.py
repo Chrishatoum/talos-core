@@ -457,6 +457,7 @@ def _state(installation: Installation, action: str) -> int:
         report = purge(memory.database, memory.content, utc_now())
         print(f"content files removed {report.content_removed}")
         print(f"goals removed {report.goals_removed}")
+        print(f"messaging records removed {report.messages_removed}")
         return 0
     finally:
         memory.close()

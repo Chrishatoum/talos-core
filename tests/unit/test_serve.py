@@ -239,3 +239,26 @@ def test_both_switches_build_the_bot_api_transport_without_contacting(layout: La
     built = build_transport(live, console=False, live=True)
     assert isinstance(built, BotApiTransport)
     assert "Z" * 35 not in repr(built)
+
+
+def test_serve_prunes_old_messaging_records_daily(layout: Layout) -> None:
+    built = installation(layout, level="none")
+    moment = [datetime(2026, 1, 5, 9, tzinfo=UTC)]
+
+    def clock() -> datetime:
+        return moment[0]
+
+    async def scenario() -> None:
+        async with running(built, clock=clock) as run:
+            run.transport.type_message("/status")
+            receipts = "SELECT count(*) FROM telegram_updates"
+            await run.until(lambda: run.server.parts.memory.database.query(receipts) == [(1,)])  # type: ignore[union-attr]
+        moment[0] += timedelta(days=8)
+        async with running(built, clock=clock) as run:
+            await run.until(
+                lambda: run.server.parts.memory.database.query(receipts) == [(0,)]  # type: ignore[union-attr]
+            )
+            assert run.server.parts is not None
+            assert run.server.parts.messaging.next_offset() == 2
+
+    asyncio.run(scenario())

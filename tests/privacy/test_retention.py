@@ -286,3 +286,54 @@ def test_purge_keeps_and_removes_review_content(world: MemoryWorld) -> None:
     assert {checks, corrections} <= set(world.content.digests())
     purge_at(world, CONTENT_AGE)
     assert not {checks, corrections} & set(world.content.digests())
+
+
+# -- messaging records (Phase 7) ----------------------------------------------------------------
+
+MESSAGING_AGE = timedelta(days=7)
+
+
+def test_messaging_retention(world: MemoryWorld) -> None:
+    from talos.memory.messaging import MessagingStore
+    from talos.memory.retention import purge_messaging
+
+    messaging = MessagingStore(world.database, world.clock)
+    with world.database.transaction():
+        sent = messaging.enqueue(4242, "status", "{}")
+        failed = messaging.enqueue(4242, "status", "{}")
+        waiting = messaging.enqueue(4242, "status", "{}")
+        messaging.record(1, "message", "handled", sent)
+        messaging.record(2, "ignored", "ignored", None)
+        messaging.advance(3)
+    messaging.mark_sent(sent)
+    messaging.mark_failed(failed)
+    world.clock.advance(days=7, seconds=-1)
+    with world.database.transaction():
+        fresh = messaging.enqueue(4242, "status", "{}")
+        messaging.record(3, "message", "handled", fresh)
+        messaging.advance(4)
+    messaging.mark_sent(fresh)
+
+    assert purge_messaging(world.database, world.clock(), MESSAGING_AGE) == 0
+    world.clock.advance(seconds=1)
+    assert purge_messaging(world.database, world.clock(), MESSAGING_AGE) == 4
+    assert world.database.query("SELECT update_id FROM telegram_updates") == [(3,)]
+    assert world.database.query("SELECT outbox_id FROM telegram_outbox ORDER BY outbox_id") == [
+        (waiting,),
+        (fresh,),
+    ]
+    # The polling offset is kept apart from the receipts: purging never moves it back.
+    assert messaging.next_offset() == 5
+    assert purge_messaging(world.database, world.clock(), MESSAGING_AGE) == 0
+
+
+def test_state_purge_includes_messaging(world: MemoryWorld) -> None:
+    from talos.memory.messaging import MessagingStore
+
+    messaging = MessagingStore(world.database, world.clock)
+    with world.database.transaction():
+        messaging.record(1, "ignored", "ignored", None)
+    world.clock.advance(days=8)
+    report = purge(world.database, world.content, world.clock())
+    assert report.messages_removed == 1
+    assert world.database.query("SELECT count(*) FROM telegram_updates") == [(0,)]
