@@ -140,6 +140,7 @@ class Server:
         poll_timeout: int = POLL_TIMEOUT,
         notify_interval: float = NOTIFY_INTERVAL,
         notify_window: timedelta = timedelta(seconds=10),
+        progress_interval: timedelta = timedelta(minutes=1),
         control: bool = True,
     ) -> None:
         config = installation.config
@@ -166,6 +167,7 @@ class Server:
         self._poll_timeout = poll_timeout
         self._notify_interval = notify_interval
         self._notify_window = notify_window
+        self._progress_interval = progress_interval
         self._control_enabled = control
         self._control: ControlServer | None = None
         self._draining = False
@@ -248,7 +250,7 @@ class Server:
                 chat,
                 owner_id=owner,
                 window=self._notify_window,
-                progress_interval=max(self._notify_window, timedelta(0)),
+                progress_interval=self._progress_interval,
             )
             self._restored_notice(memory, messaging, chat)
         return parts
@@ -338,8 +340,9 @@ class Server:
         self._draining = True
         stopping.set()
         self._health("stopping")
-        poller = [task for task in loops if task.get_name() == "poller"]
-        for task in poller:
+        # The outbox may be sleeping out a 429 or a network backoff: stop every loop now and
+        # flush only within OUTBOX_FLUSH below, so a stop stays bounded.
+        for task in loops:
             task.cancel()
         deadline = self._monotonic() + self._in_flight_wait
         while parts.scheduler.in_flight() and not force.is_set():
@@ -360,10 +363,9 @@ class Server:
             raise StateError("the poller started before the service was assembled")
         backoff = 0.0
         while not stopping.is_set():
+            offset = parts.messaging.poll_offset()
             try:
-                updates = await self._transport.get_updates(
-                    parts.messaging.next_offset(), self._poll_timeout
-                )
+                updates = await self._transport.get_updates(offset, self._poll_timeout)
             except RetryAfter as error:
                 self._last_poll_error = self._clock()
                 await self._sleep(max(1.0, float(error.seconds)))
@@ -375,6 +377,9 @@ class Server:
                 continue
             backoff = 0.0
             self._last_poll_ok = self._clock()
+            if offset is None and updates:
+                with parts.memory.database.transaction(outermost=True):
+                    parts.messaging.reanchor(min(update.update_id for update in updates))
             for update in sorted(updates, key=lambda u: u.update_id):
                 processed = parts.interface.process(update)
                 if update.kind == "callback" and update.callback_id and processed.answer:

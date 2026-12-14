@@ -61,13 +61,13 @@ class SimulatedTransport:
             )
         )
 
-    async def get_updates(self, offset: int, timeout: int) -> list[TelegramUpdate]:
+    async def get_updates(self, offset: int | None, timeout: int) -> list[TelegramUpdate]:
         batch: list[TelegramUpdate] = []
         with contextlib.suppress(TimeoutError):
             batch.append(await asyncio.wait_for(self._queue.get(), timeout))
         while not self._queue.empty():
             batch.append(self._queue.get_nowait())
-        return [update for update in batch if update.update_id >= offset]
+        return [update for update in batch if offset is None or update.update_id >= offset]
 
     async def send(self, chat_id: int, text: str, buttons: tuple[tuple[str, str], ...]) -> None:
         self.sent.append((chat_id, text, buttons))

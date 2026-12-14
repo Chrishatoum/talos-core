@@ -59,7 +59,9 @@ class Rejected(TransportError):
 
 
 class TelegramTransport(Protocol):
-    async def get_updates(self, offset: int, timeout: int) -> list[TelegramUpdate]: ...
+    async def get_updates(self, offset: int | None, timeout: int) -> list[TelegramUpdate]:
+        """``offset=None`` asks for the earliest unconfirmed update (Bot API default)."""
+        ...
 
     async def send(self, chat_id: int, text: str, buttons: tuple[tuple[str, str], ...]) -> None: ...
 

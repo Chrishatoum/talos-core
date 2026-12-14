@@ -98,3 +98,24 @@ def test_errors_never_echo_the_token_file_path(layout: Layout) -> None:
     with pytest.raises(ConfigError) as caught:
         load_installation(layout.write_config(text), package_dir=layout.package)
     assert "sekrit" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("users", "chats"),
+    [
+        ("[111]", "[-100123, 111]"),
+        ("[111]", "[222]"),
+        ("[111]", "[0]"),
+    ],
+)
+def test_allowed_chats_are_the_allowed_users_private_chats(
+    layout: Layout, users: str, chats: str
+) -> None:
+    """Notifications go to the first allowed chat, so every allowed chat must be the private
+    chat of an allowed user (positive id equal to a user id): never a group (fail closed)."""
+    text = _telegram(layout, "").replace(
+        "allowed_user_ids = [111]\nallowed_chat_ids = [111]",
+        f"allowed_user_ids = {users}\nallowed_chat_ids = {chats}",
+    )
+    with pytest.raises(ConfigError, match="allowed_chat_ids"):
+        load_installation(layout.write_config(text), package_dir=layout.package)

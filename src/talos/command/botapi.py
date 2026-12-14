@@ -73,7 +73,7 @@ class BotApiTransport:
         except tg.TelegramError:
             return
 
-    async def get_updates(self, offset: int, timeout: int) -> list[TelegramUpdate]:
+    async def get_updates(self, offset: int | None, timeout: int) -> list[TelegramUpdate]:
         try:
             updates = await self._bot.get_updates(
                 offset=offset,

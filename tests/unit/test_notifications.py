@@ -136,7 +136,7 @@ def test_hourly_cap_becomes_a_summary(world: MemoryWorld) -> None:
     note = notifier(world, hourly_cap=3)
     for n in range(6):
         task = store_plan(world, planned(f"t{n}"))[f"t{n}"]
-        fail(world, task)
+        start(world, task)
         settle(world, note)
     texts = sent(world)
     assert len(texts) == 3
@@ -144,6 +144,36 @@ def test_hourly_cap_becomes_a_summary(world: MemoryWorld) -> None:
     note.tick()
     assert "Summary of the last hour" in sent(world)[-1]
     assert "3 updates held back" in sent(world)[-1]
+
+
+def test_failures_and_approvals_are_sent_beyond_the_hourly_cap(world: MemoryWorld) -> None:
+    note = notifier(world, hourly_cap=1)
+    first = store_plan(world, planned("s"))["s"]
+    start(world, first)
+    settle(world, note)
+    for n in range(3):
+        task = store_plan(world, planned(f"f{n}"))[f"f{n}"]
+        fail(world, task)
+        settle(world, note)
+    texts = sent(world)
+    assert len(texts) == 4
+    assert sum("❌" in text for text in texts) == 3
+
+
+def test_the_summary_goes_before_new_progress_when_a_slot_frees(world: MemoryWorld) -> None:
+    note = notifier(world, hourly_cap=1)
+    for n in range(2):
+        task = store_plan(world, planned(f"t{n}"))[f"t{n}"]
+        start(world, task)
+        settle(world, note)
+    assert len(sent(world)) == 1
+    world.clock.advance(minutes=59, seconds=40)
+    later = store_plan(world, planned("late"))["late"]
+    start(world, later)
+    note.tick()  # first seen while the hour is still full
+    world.clock.advance(seconds=11)
+    note.tick()  # due in the same tick as the slot frees
+    assert "Summary of the last hour" in sent(world)[1]
 
 
 def test_restart_repeats_no_notification(world: MemoryWorld) -> None:

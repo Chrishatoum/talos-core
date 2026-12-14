@@ -87,6 +87,7 @@ async def running(installation: Installation, **server_options: object) -> Async
         "in_flight_wait": 2.0,
         "outbox_flush": 1.0,
         "notify_window": timedelta(0),
+        "progress_interval": timedelta(0),
     }
     options.update(server_options)
     server = Server(installation, transport, **options)  # type: ignore[arg-type]

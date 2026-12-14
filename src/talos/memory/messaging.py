@@ -1,15 +1,20 @@
 """Messaging state: the pause flag, Telegram update receipts, the outbox and notification
 marks (D-064). Rows hold ids, closed values, counts and times only, never message text."""
 
+from datetime import timedelta
 from typing import Literal
 
 from talos.memory.database import Database
-from talos.memory.records import timestamp
+from talos.memory.records import parse_time, timestamp
 from talos.sentinel.authorizer import Clock
 
 PausedBy = Literal["telegram", "local"]
 UpdateKind = Literal["message", "callback", "ignored"]
 Outcome = Literal["handled", "refused", "error", "ignored"]
+
+
+QUIET_SPELL = timedelta(days=6)
+"""Telegram renumbers after a week without updates; re-anchor a day earlier."""
 
 
 class MessagingStore:
@@ -47,7 +52,25 @@ class MessagingStore:
             str(self._db.query("SELECT next_offset FROM telegram_state WHERE singleton = 1")[0][0])
         )
 
+    def poll_offset(self) -> int | None:
+        """The offset for the next poll, or ``None`` after a quiet spell. Telegram numbers the
+        first update after at least a week without updates at random, possibly below the
+        stored offset; polling without an offset then returns the earliest unconfirmed update.
+        Telegram keeps unconfirmed updates for 24 hours, so nothing old comes back."""
+        latest = self._db.query("SELECT max(received_at) FROM telegram_updates")[0][0]
+        if latest is None or self._clock() - parse_time(str(latest)) >= QUIET_SPELL:
+            return None
+        return self.next_offset()
+
+    def reanchor(self, first_update_id: int) -> None:
+        """After a poll without an offset: continue from Telegram's new numbering."""
+        self._db.execute(
+            "UPDATE telegram_state SET next_offset = ? WHERE singleton = 1", (first_update_id,)
+        )
+
     def seen(self, update_id: int) -> bool:
+        """A receipt exists, or the id is below the offset. After a quiet spell the poller
+        re-anchors the offset to Telegram's new numbering before processing anything."""
         return update_id < self.next_offset() or bool(
             self._db.query("SELECT 1 FROM telegram_updates WHERE update_id = ?", (update_id,))
         )

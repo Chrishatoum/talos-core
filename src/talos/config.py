@@ -139,6 +139,12 @@ def _check_telegram(config: Config, roots: StorageRoots) -> None:
     telegram = config.telegram
     if telegram is None:
         return
+    if any(
+        chat <= 0 or chat not in telegram.allowed_user_ids for chat in telegram.allowed_chat_ids
+    ):
+        # Notifications go to the first allowed chat: only an allowed user's private chat
+        # (whose id equals the user id) may receive them, never a group.
+        raise ConfigError("telegram.allowed_chat_ids must be private chats of allowed users")
     if telegram.token_file is not None:
         try:
             parent = Path(os.path.realpath(telegram.token_file.parent))

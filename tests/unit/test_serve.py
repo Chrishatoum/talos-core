@@ -262,3 +262,88 @@ def test_serve_prunes_old_messaging_records_daily(layout: Layout) -> None:
             assert run.server.parts.messaging.next_offset() == 2
 
     asyncio.run(scenario())
+
+
+def test_progress_notices_default_to_once_a_minute(layout: Layout) -> None:
+    server = Server(installation(layout), SimulatedTransport(OWNER_CHAT))
+    parts = server._assemble()
+    try:
+        assert parts.notifier is not None
+        assert parts.notifier._progress == timedelta(minutes=1)
+    finally:
+        parts.ledger.close()
+        parts.memory.close()
+
+
+class RateLimited(SimulatedTransport):
+    """Telegram answers every send with 429 and a long retry_after."""
+
+    async def send(self, chat_id: int, text: str, buttons: tuple[tuple[str, str], ...]) -> None:
+        from talos.command.telegram import RetryAfter
+
+        self.attempts = getattr(self, "attempts", 0) + 1
+        raise RetryAfter(40)
+
+
+def test_shutdown_stays_bounded_while_telegram_rate_limits(layout: Layout) -> None:
+    built = installation(layout, level="none")
+
+    async def scenario() -> None:
+        transport = RateLimited(OWNER_CHAT)
+        server = Server(
+            built,
+            transport,
+            health_interval=0.05,
+            poll_timeout=1,
+            in_flight_wait=0.5,
+            outbox_flush=1.0,
+            notify_window=timedelta(0),
+        )
+        stop = asyncio.Event()
+        task = asyncio.create_task(server.run(stop))
+        await asyncio.wait_for(server.ready.wait(), 5)
+        assert server.parts is not None
+        transport.resume_after(server.parts.messaging.next_offset())
+        transport.type_message("/status")
+
+        async def attempted() -> None:
+            while not getattr(transport, "attempts", 0):
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(attempted(), 5)
+        began = asyncio.get_running_loop().time()
+        stop.set()
+        await asyncio.wait_for(task, 10)
+        assert asyncio.get_running_loop().time() - began < 4
+
+    asyncio.run(scenario())
+
+
+def test_a_quiet_week_reanchors_polling(layout: Layout) -> None:
+    """After a week without updates Telegram numbers the next update at random, possibly
+    below the stored offset; TALOS must still receive and answer it."""
+    built = installation(layout, level="none")
+    moment = [datetime(2026, 1, 5, 9, tzinfo=UTC)]
+
+    def clock() -> datetime:
+        return moment[0]
+
+    async def scenario() -> None:
+        async with running(built, clock=clock) as run:
+            assert run.server.parts is not None
+            with run.server.parts.memory.database.transaction():
+                run.server.parts.messaging.advance(900)
+            run.transport.resume_after(901)
+            run.transport.type_message("/status")
+            await run.until(lambda: len(run.transport.sent) == 1, 10)
+        moment[0] += timedelta(days=8)
+        async with running(built, clock=clock) as run:
+            assert run.server.parts is not None
+            run.transport.resume_after(37)  # Telegram's new, lower, random id
+            run.transport.type_message("/status")
+            await run.until(lambda: len(run.transport.sent) == 1, 10)
+            assert run.server.parts.messaging.next_offset() == 38
+            run.transport.type_message("/help")
+            await run.until(lambda: len(run.transport.sent) == 2, 10)
+
+    asyncio.run(scenario())

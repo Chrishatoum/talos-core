@@ -31,6 +31,7 @@ _BLOCKING = frozenset(
 )
 _PROGRESS = ("started", "revising")
 _SILENT = "stopped"
+_ROUTINE = (*_PROGRESS, "completed")
 
 
 def signature(facts: TaskFacts) -> str | None:
@@ -96,7 +97,8 @@ class Notifier:
         for goal in list(self._first_seen):
             if goal not in changes:
                 del self._first_seen[goal]
-        queued = 0
+        # A held-back summary takes a freed slot before new routine events.
+        queued = self._summary(now)
         for goal, tasks in sorted(changes.items()):
             if now - self._first_seen[goal] < self._window:
                 continue
@@ -136,7 +138,10 @@ class Notifier:
                 self._mark(task, sig)
             if not loud:
                 return False
-            if self._sent_last_hour(now) >= self._cap:
+            # Only routine events count against the cap; approvals, failures and blocks always
+            # go out, so a busy hour never buries a decision the owner has to make.
+            routine = all(_event(sig) in _ROUTINE for _, sig, _ in loud)
+            if routine and self._sent_last_hour(now) >= self._cap:
                 self._held_back += len(loud)
                 return False
             entries = [self._entry(task, sig, facts) for task, sig, facts in loud]

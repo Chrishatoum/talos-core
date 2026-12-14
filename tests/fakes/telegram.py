@@ -11,18 +11,18 @@ class FakeTransport:
         self.inbox: deque[TelegramUpdate] = deque()
         self.sent: list[tuple[int, str, tuple[tuple[str, str], ...]]] = []
         self.answers: list[tuple[str, str | None]] = []
-        self.offsets: list[int] = []
+        self.offsets: list[int | None] = []
         self.send_errors: deque[TransportError] = deque()
         self.poll_errors: deque[TransportError] = deque()
 
     def queue(self, updates: Iterable[TelegramUpdate]) -> None:
         self.inbox.extend(updates)
 
-    async def get_updates(self, offset: int, timeout: int) -> list[TelegramUpdate]:
+    async def get_updates(self, offset: int | None, timeout: int) -> list[TelegramUpdate]:
         self.offsets.append(offset)
         if self.poll_errors:
             raise self.poll_errors.popleft()
-        batch = [update for update in self.inbox if update.update_id >= offset]
+        batch = [u for u in self.inbox if offset is None or u.update_id >= offset]
         self.inbox.clear()
         return batch
 
