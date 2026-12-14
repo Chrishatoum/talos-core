@@ -186,3 +186,29 @@ def test_gate_commands_refuse_without_owner_id(
     layout.write_config()
     assert run(layout, *arguments) == 1
     assert "owner_id" in capsys.readouterr().err
+
+
+def test_cli_workspace_repair_makes_an_older_repository_private(
+    layout: Layout, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from talos.gate.workspace import GitRunner, Workspace, find_git
+
+    git = find_git()
+    if git is None:
+        pytest.skip("no git executable on this host")
+    layout.write_config(owner_config(layout))
+    memory = open_memory(layout.state)
+    world = world_of(layout, memory)
+    task = awaiting(world)
+    service = GateService(
+        memory, world.clock, "owner", Workspace(layout.state / "workspace", GitRunner(git))
+    )
+    goal = str(memory.database.query("SELECT goal_id FROM tasks WHERE task_id = ?", (task,))[0][0])
+    service.authorize(goal)
+    directory = service.checkout(task).parent
+    memory.close()
+    for path in [directory, *directory.rglob("*")]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    assert run(layout, "workspace", "repair", goal) == 0
+    assert "made" in capsys.readouterr().out
+    assert not [p for p in [directory, *directory.rglob("*")] if p.lstat().st_mode & 0o077]

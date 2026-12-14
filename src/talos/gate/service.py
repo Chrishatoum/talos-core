@@ -313,6 +313,12 @@ class GateService:
             self._db.execute("DELETE FROM workspace_goals WHERE goal_id = ?", (goal_id,))
             self._db.execute("DELETE FROM workspace_cleanups WHERE goal_id = ?", (goal_id,))
 
+    def repair_workspace(self, goal_id: str) -> int:
+        """Make an older goal workspace owner-only (Phase 8 backups refuse shared files).
+        Changes permissions only; drafts, edits and checkpoint history stay as they are."""
+        self._own_goal(goal_id)
+        return self._space().repair_permissions(goal_id)
+
     def sync(self, goal_id: str) -> int:
         """Commit every version of the goal that has no checkpoint yet, in order, from the
         content store. Creates no version. Returns the commits made."""

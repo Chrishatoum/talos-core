@@ -186,6 +186,7 @@ def _gate_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]
         ("revoke", "stop checkpoints; history stays"),
         ("sync", "commit versions that have no checkpoint yet"),
         ("delete", "delete the goal workspace and checkpoint history"),
+        ("repair", "make an older goal workspace owner-only; history is kept"),
     ):
         entry = space_actions.add_parser(name, help=text)
         entry.add_argument("target", help="goal id")
@@ -358,6 +359,11 @@ def _gate(
             elif args.action == "delete":
                 gate.delete_workspace(args.target, args.confirm)
                 print(f"deleted workspace {args.target}")
+            elif args.action == "repair":
+                changed = gate.repair_workspace(args.target)
+                print(
+                    f"made {changed} entries owner-only in {args.target}; contents and history kept"
+                )
             else:
                 print(f"committed {gate.sync(args.target)}")
         elif args.command == "review":

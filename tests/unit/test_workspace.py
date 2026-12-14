@@ -367,3 +367,89 @@ def test_cli_workspace_and_checkout(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert "--discard-edits" in capsys.readouterr().err
     assert run(layout, "draft", "checkout", task, "--discard-edits") == 0
     assert path.read_bytes() == FIRST
+
+
+# -- owner-only files (Phase 8 integration) ---------------------------------------------------
+
+
+def shared_entries(root: Path) -> list[str]:
+    return [
+        f"{path.relative_to(root)} {oct(path.lstat().st_mode & 0o777)}"
+        for path in [root, *root.rglob("*")]
+        if path.lstat().st_mode & 0o077
+    ]
+
+
+def checkpointed(world: MemoryWorld) -> tuple[GateService, str, Path]:
+    task = drafted(world)
+    owner_version(world, task, b"second\n")
+    service = gate(world)
+    service.authorize(goal_of(world, task))
+    path = service.checkout(task)
+    return service, task, path.parent
+
+
+def history(directory: Path) -> tuple[str, str]:
+    return git_out(directory, "log", "--format=%H %s", "main"), git_out(
+        directory, "ls-tree", "-r", "main"
+    )
+
+
+@needs_git
+def test_git_writes_only_owner_private_files(world: MemoryWorld) -> None:
+    import os
+
+    previous = os.umask(0o022)  # a typical login umask: git must not inherit it
+    try:
+        checkpointed(world)
+    finally:
+        os.umask(previous)
+    assert shared_entries(world.state / "workspace") == []
+
+
+@needs_git
+def test_the_git_umask_leaves_the_process_umask_alone(world: MemoryWorld) -> None:
+    import os
+
+    previous = os.umask(0o022)
+    try:
+        checkpointed(world)
+        assert os.umask(0o022) == 0o022
+    finally:
+        os.umask(previous)
+
+
+def loosen(directory: Path) -> None:
+    """What a repository created before the fix looks like."""
+    for path in [directory, *directory.rglob("*")]:
+        path.chmod(0o755 if path.is_dir() else 0o644)
+
+
+@needs_git
+def test_repair_makes_an_older_repository_private_and_keeps_history(world: MemoryWorld) -> None:
+    service, task, directory = checkpointed(world)
+    loosen(directory / ".git")
+    before = history(directory)
+    draft = (directory / f"{task}.md").read_bytes()
+    goal = goal_of(world, task)
+    changed = service.repair_workspace(goal)
+    assert changed > 0
+    assert shared_entries(world.state / "workspace") == []
+    assert history(directory) == before
+    assert (directory / f"{task}.md").read_bytes() == draft
+    assert service.repair_workspace(goal) == 0
+    service.checkout(task)  # still a usable repository
+
+
+@needs_git
+def test_repair_refuses_a_link_and_changes_nothing(world: MemoryWorld, tmp_path: Path) -> None:
+    service, task, directory = checkpointed(world)
+    loosen(directory / ".git")
+    outside = tmp_path / "outside"
+    outside.write_text("synthetic")
+    outside.chmod(0o644)
+    (directory / ".git" / "link").symlink_to(outside)
+    with pytest.raises(WorkspaceError, match="link"):
+        service.repair_workspace(goal_of(world, task))
+    assert (directory / ".git" / "config").stat().st_mode & 0o777 == 0o644
+    assert outside.stat().st_mode & 0o777 == 0o644

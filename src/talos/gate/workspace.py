@@ -13,6 +13,7 @@ Git checkpoints are recovery tools, not a security boundary.
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -148,6 +149,7 @@ class GitRunner:
                 capture_output=True,
                 timeout=self._timeout,
                 check=False,
+                umask=0o077,  # the child only: git creates owner-only files and directories
             )
         except (OSError, subprocess.TimeoutExpired):
             raise WorkspaceError(f"git {arguments[0]} did not finish") from None
@@ -209,6 +211,40 @@ class Workspace:
             handle.flush()
             os.fsync(handle.fileno())
         temporary.replace(path)
+
+    def repair_permissions(self, goal_id: str) -> int:
+        """Make a goal directory created before owner-only Git files owner-only: remove group
+        and other permissions from every entry, keeping owner bits, contents and history.
+        Everything is checked first; a link, another user's entry or anything but a file or
+        directory changes nothing. Returns the number of entries changed."""
+        directory = self.goal_dir(goal_id)
+        if not directory.exists():
+            return 0
+        uid = os.getuid()
+        changes: list[tuple[Path, int, int]] = []
+        for path in [directory, *sorted(directory.rglob("*"))]:
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                raise WorkspaceError("the workspace holds a symbolic link: nothing was changed")
+            if info.st_uid != uid:
+                raise WorkspaceError("the workspace holds another user's entry: nothing changed")
+            if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                raise WorkspaceError("the workspace holds a special file: nothing was changed")
+            if info.st_mode & 0o077:
+                changes.append((path, info.st_ino, stat.S_IMODE(info.st_mode) & 0o700))
+        for path, inode, mode in changes:
+            flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if path.is_dir() else 0)
+            try:
+                descriptor = os.open(path, flags)
+            except OSError:
+                raise WorkspaceError("a workspace entry could not be opened privately") from None
+            try:
+                if os.fstat(descriptor).st_ino != inode:
+                    raise WorkspaceError("the workspace changed during the repair")
+                os.fchmod(descriptor, mode)
+            finally:
+                os.close(descriptor)
+        return len(changes)
 
     def remove_goal_dir(self, goal_id: str) -> None:
         """Idempotently remove one goal directory. Refuse symlinks and any path outside root."""
