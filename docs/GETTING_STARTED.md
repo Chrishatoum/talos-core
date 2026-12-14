@@ -62,8 +62,11 @@ grant. Output holds ids, roles, states, reasons and destinations only.
   and what the pause was.
 
 ## Local draft and disclosure review
-These Phase 6 commands run while TALOS is stopped. Configure `owner_id` and use only synthetic
-content until the isolation gate is passed:
+Configure `owner_id` and use only synthetic content until the isolation gate is passed.
+`draft show`, `draft diff`, `draft approve`, `draft reject`, `disclosure show/approve/reject`,
+`review inbox` and `task cancel/retry/abandon` also work while `talos serve` runs: they reach
+it through its private control socket. `draft checkout/import` and `workspace` need TALOS
+stopped.
 
 - `python -m talos draft show <task id>` shows the exact presented version, diff and sanitized
   bytes, and opens a 24-hour review request.
@@ -77,6 +80,28 @@ content until the isolation gate is passed:
 - `python -m talos workspace authorize <goal id>` enables private Git checkpoints;
   `workspace sync`, `workspace revoke` and `workspace delete <goal id> --confirm <goal id>`
   manage workspace history.
+
+## Running TALOS with simulated Telegram (Phase 7)
+Simulated workers and the simulated Telegram transport only; nothing contacts Telegram or a
+provider.
+
+1. Add `owner_id` and a `[telegram]` section with your numeric user id in both
+   `allowed_user_ids` and `allowed_chat_ids`, and a `[telegram.submission]` section (label of
+   at least `internal`, a registered domain and category, 1 to 8 criteria, review level).
+   `config.example.toml` shows every field.
+2. `uv run python -m talos serve --console --config <config>` starts TALOS. Type `/help`,
+   `/task <synthetic text>`, `/status` and the other commands; replies appear as `TALOS>`
+   lines. Buttons show as `press <data>`; type that line to press one.
+3. In a second terminal, while TALOS runs: `talos review inbox`, `talos disclosure show` and
+   `approve` for the simulated cloud reviewer, then `talos draft show <task id>`. Only after
+   that full local showing does the Approve button work in the conversation.
+4. `talos health --config <config>` shows whether it is running. Ctrl-C stops it cleanly
+   (running work gets 30 seconds); a second Ctrl-C stops at once.
+
+`talos telegram setup --config <config>` stores a bot token for later live use: it asks for
+the token without echoing it and writes a private file in the configuration directory. It does
+not contact Telegram. Live use needs `transport = "bot-api"` and `serve --live-telegram`, and
+your separate authorization; see `docs/design/phase-7-deployment-contract.md`.
 
 ## Watching a synthetic run (offline preview)
 `uv run python -m tests.tools.dashboard_preview talos-preview.html` replays five synthetic
