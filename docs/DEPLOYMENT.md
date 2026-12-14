@@ -1,6 +1,6 @@
 # Offline deployment and recovery rehearsal
 
-**Synthetic data only. No live deployment or Phase 6/7 integration is approved here.**
+**Synthetic data only. Phase 6 and 7 are integrated for offline rehearsal. Live deployment remains unapproved.**
 The [implementation contract](design/phase-8-plan.md) defines the format, key custody,
 lock sequence, quarantine boundary and limits. The [original design](design/phase-8-deployment.md)
 describes the eventual host acceptance criteria. [SAFETY](SAFETY.md) remains normative.
@@ -30,6 +30,13 @@ health. It refuses pending migrations, damaged/missing state and inhibition. All
 maintenance errors are fixed operational messages. Inspect privately rather than
 printing raw exceptions or file contents to a journal. Backup never overwrites a name.
 The quarantine command never restarts a service, extracts active state or sends messages.
+
+Backups include private files under `memory/`, `runs/`, `work/` and `workspace/`,
+including unimported edits and Git history. Active locks and `runtime/` are excluded.
+Stop TALOS and all editors first. For older checkpoints with shared permissions,
+inspect the goal and run `talos workspace repair <goal>` with the same configuration.
+Repair restricts permissions in that goal only. Resolve links, mounts, unreadable
+directories and ownership issues separately. Keep the backup checks enabled.
 
 Before backup on a service host follow the persistent mask/stop/lock protocol in the
 implementation contract. Keep writers stopped for the full operation. An interrupted
@@ -94,11 +101,11 @@ a new sealed quarantine, preserving any existing target and active state. Record
 time, versions and success/failure codes without private payload. Compare retained file
 digests, held-run evidence and the independent deletion record before future history
 access. A successful quarantine round trip is not a successful return to active service.
-There is no current activation procedure; keep it sealed until Phase 6/7 integration.
+Keep the archive sealed. The [future activation procedure](design/phase-7-deployment-contract.md)
+is a design only. No command in this release activates a restored archive.
 
-Current retention remains owner-invoked: 30 days for ended-goal content, 180 days for
-history, with unfinished work and permanent grant identifiers preserved. Phase 6 must
-confirm pending-decision/workspace cleanup exemptions before any scheduled purge.
+The main content retention policy covers 30 days for ended-goal content, 180 days for
+history, with unfinished work and permanent grant identifiers preserved. Keep pending decisions and workspace edits protected when scheduling any future purge.
 Seven daily/four weekly encrypted backups are a proposal only. Expire pre-upgrade,
 drill and interrupted staging copies explicitly. Backup rotation can retain deleted
 content; deletion is not secure erasure. No retention timer or automatic upload exists.
@@ -126,12 +133,12 @@ neither has been measured on a target host.
 
 ## Required integration evidence
 
-| Dependency | Evidence still required |
+| Dependency | Evidence and remaining work |
 |---|---|
-| Phase 6 | Final workspace paths, Git history/owner edits, approval/disclosure schema, deletion records and pending cleanup; inventory and retention tests updated before accepting new roots. |
-| Phase 7 | One real lifecycle/lock owner, startup integrity and recovery, shutdown, safe local health, interface deduplication and fresh update boundary; no replay or outbound queue after recovery. |
+| Phase 6 | Synthetic round trip covers private Git history, local edits and pending decisions. Verify deletion records before any future activation. |
+| Phase 7 | Local tests cover service exclusion, runtime omission and rejection of held state by control and CLI paths. Live recovery and a fresh Telegram boundary remain untested. |
 | Restore activation | Owner reconciliation and independent deletion records, permanent holds carried forward, grants revoked, requests superseded, restored work nondispatchable, fresh explicit authorization. No activation until separately approved and tested. |
 | Ubuntu | Mount/encryption proof, actual service restrictions and restart, descendant cleanup, firewall/tailnet denial, boot/power tests, independent encrypted media and timed disaster-recovery drill. |
 
-Keep these open in [PROGRESS](PROGRESS.md). Integration, deployment and live use require
+Track remaining work in [PROGRESS](PROGRESS.md). Merging into main, deployment and live use require
 separate owner approval. Do not merge, push or remove the Phase 8 worktree.

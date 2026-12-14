@@ -803,3 +803,24 @@ Full suite passed 1,713 tests. Ruff, formatting and strict mypy passed. A separa
 375px headless Chrome drill on the final page completed simulated disclosure,
 independent review and draft acceptance. Physical phones, remote tunneling and
 live Telegram were not tested. Independent review required before deployment.
+
+## 2026-12-14 — Phase 8 offline integration with Phases 6 and 7
+
+Merged main at `8c1e4f7` into phase-8. Backups preserve private draft workspaces,
+unimported edits and Git history, excluding runtime files. Older shared permissions
+require explicit repair. Restores remain sealed. See the [review](design/phase-8-review.md)
+for the live socket, mount traversal and shared Git settings fixes.
+
+Two fresh local clones of `debd22a` on macOS, each with an empty uv cache,
+passed `uv sync --frozen`, Ruff, format checks, strict mypy and the full suite.
+Python 3.12.13 and 3.14.10 each passed 1,781 tests. The focused suite passed 46.
+
+In a disposable copy, targeted tests caught all nine deliberate changes to Git umask,
+shared repository refusal, hard links, mount checks, server and client marker checks,
+workspace inclusion, runtime exclusion and backup preflight. The hard-link mutation
+initially appeared to pass and was confirmed with a separate bytecode cache.
+Additional simulated checks rejected an unreadable directory and nested, empty or
+malformed Linux mount inventories. No Ubuntu or systemd validation was performed.
+
+Synthetic data only. No live Telegram or provider contact, deployment or recovery
+activation. Awaiting owner approval to merge into main. No push.

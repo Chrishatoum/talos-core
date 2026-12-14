@@ -19,3 +19,17 @@ This was a source and test-inspection review. The reviewer did not execute tests
 the implementation agent ran the suites recorded in [PROGRESS](../PROGRESS.md).
 Neither review nor local tests establish Ubuntu deployment, OS isolation, Phase 6/7
 activation/reconciliation, encrypted host storage, hardware power recovery or live use.
+
+## Integration review on 2026-12-14
+
+A fresh reviewer inspected the integration of Phases 6 and 7. The following
+regressions reproduced the issues before the fixes in `debd22a`.
+
+| Finding | Change | Regression |
+|---|---|---|
+| A live socket remained reachable after state was marked. | Check both client and server, including raw requests. | `test_live_socket_refuses_marked_state` covers both markers. |
+| Repair could traverse a mounted tree or skip unreadable entries. | Enumerate explicitly, reject mounts and fail on traversal errors. | `test_repair_refuses_nested_mount` checks refusal before any permission change. |
+| Shared Git settings can override private creation modes. | Refuse repositories configured with `core.sharedRepository`. | `test_git_refuses_shared_repository` |
+
+The runbook now distinguishes completed offline integration from the outstanding
+Ubuntu drill and any future approval to activate recovered state.

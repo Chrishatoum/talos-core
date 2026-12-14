@@ -1,5 +1,9 @@
 # Phase 8 implementation contract
 
+**Integration update, 2026-12-14.** P8-07 through P8-11 extend the original scope
+below to include Phases 6 and 7 in offline rehearsal. The [runbook](../DEPLOYMENT.md)
+describes the current inventory and remaining host checks.
+
 Direction approved by the owner in this session, including the refinements below.
 This is independent offline delivery from base `7f8ba5b` on `phase-8`, not approval
 to integrate Phase 6/7, deploy, enable providers or onboard personal data.

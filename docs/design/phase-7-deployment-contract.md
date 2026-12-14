@@ -156,8 +156,11 @@ offline and in this order, before `talos serve` runs on restored state:
    - Telegram keeps unconfirmed updates for up to 24 hours, so commands and button presses
      the owner sent after the backup can still be waiting. The restored offset may be older
      than what Telegram last confirmed, and a restored receipt table does not know them.
-   - Fetch the waiting updates with short `getUpdates` calls and record each one as a
-     discarded receipt (update id and kind only, never text). Do not dispatch any of them.
+   - First clear the restored polling offset. It may be higher than a new random id
+     Telegram chose after a quiet week, which would hide waiting updates from the discard.
+   - Fetch the waiting updates with short `getUpdates` calls **without an offset** (the
+     earliest unconfirmed update first) and record each one as a discarded receipt (update
+     id and kind only, never text). Do not dispatch any of them.
    - Confirm them by calling `getUpdates` with an offset one above the highest id seen.
      Repeat until a call returns nothing; updates that arrive meanwhile are discarded the
      same way.
@@ -165,8 +168,9 @@ offline and in this order, before `talos serve` runs on restored state:
      latest one, which stays unconfirmed until a higher offset is sent. That update must be
      recorded as discarded and confirmed like the rest.
    - Store the new boundary (one above the highest confirmed id) as the polling offset. Never
-     move the offset backwards. If no update was waiting, leave the offset unset, so the
-     first real update re-anchors it (Telegram may pick a random id after a quiet week).
+     move it backwards past a confirmed update. If no update was waiting, leave the offset
+     unset: the next poll asks without an offset, and anything it returns was sent after the
+     discard finished.
 4. Only then set `restored_notice = 1`. On the next start TALOS sends the owner one notice
    that state was restored and that recent commands must be repeated, then clears the flag.
 
