@@ -201,8 +201,10 @@ it was taken. Treat every restored snapshot as **quarantined**.
 4. Default to **history-only recovery**. Open a fresh active state only after
    owner reconciliation of outstanding work, holds and deletions. Carry forward
    blocks on unresolved destinations. Require fresh owner authorization for any
-   re-created task. Phase 7 must define a safe fresh update boundary before
-   reconnecting. If any of these controls is unavailable, remain offline.
+   re-created task. Before reconnecting, drop the restored outbox and draw the
+   fresh Telegram update boundary defined in `phase-7-deployment-contract.md`
+   (discard and confirm every waiting update without executing it). If any of
+   these controls is unavailable, remain offline.
 5. Compare against the owner's independent deletion record before exposing
    recovered history. If later deletions cannot be established, keep the
    archive sealed for owner reconciliation. Record the drill result and elapsed

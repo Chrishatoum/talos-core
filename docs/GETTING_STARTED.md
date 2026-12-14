@@ -82,7 +82,9 @@ stopped.
   `disclosure approve` and `disclosure reject` decide that presentation separately.
 - `python -m talos workspace authorize <goal id>` enables private Git checkpoints;
   `workspace sync`, `workspace revoke` and `workspace delete <goal id> --confirm <goal id>`
-  manage workspace history.
+  manage workspace history. Git writes owner-only files. A goal workspace created before
+  that change makes `talos backup` refuse; `python -m talos workspace repair <goal id>`
+  makes it owner-only and keeps its contents and history.
 
 ## Running TALOS with simulated Telegram (Phase 7)
 Simulated workers and the simulated Telegram transport only; nothing contacts Telegram or a

@@ -119,30 +119,58 @@ Messaging tables never hold incoming message text or draft content.
 
 ## Backups
 
-- Back up the state root **except `<state>/runtime/`** (a socket and a health file that
-  `talos serve` regenerates).
+Implemented by Phase 8 (`talos backup`; integration with Phases 6 and 7, P8-07 to P8-10).
+
+- A backup covers `memory/`, `runs/`, `work/` and `workspace/`: drafts, unimported edits in
+  the goal workspaces and the authorized Git checkpoint history. It leaves out the whole of
+  `<state>/runtime/` (the control socket and the health file, which `talos serve` creates
+  again) and the lock files.
+- A backup refuses while `talos serve` runs: the service holds the database lock. Stop the
+  service first.
+- Every captured file and folder must be owner-only. Goal workspaces whose Git files were
+  written before the owner-only umask make a backup refuse, before it takes its maintenance
+  hold, with the message to run `talos workspace repair <goal>`. The repair changes only
+  permissions; contents and history are kept.
 - **Never** back up the Telegram token. It lives in the configuration root (default
   `<config>/telegram-token`, mode 0600, the configuration directory private to the owner),
   never under the state root, so a state backup cannot contain it. Configuration backups
   must leave the token file out.
-- Back up with the service stopped, or as Phase 8 decides for a consistent SQLite copy; the
-  Phase 7 tables need nothing beyond the rest of the database.
 
 ## Restoring
 
-- Restore the state root, then create no `runtime/` directory; `talos serve` creates it.
-- **Phase 8 must** set the restore flag after restoring a database, before the first start:
-  `UPDATE telegram_state SET restored_notice = 1 WHERE singleton = 1`. On the next start
-  TALOS sends the owner one notice that state was restored and recent commands may need
-  repeating, then clears the flag.
-- Polling offsets after a restore: the restored offset may be older than what Telegram last
-  confirmed. Telegram no longer holds confirmed updates, so nothing is processed twice;
-  commands the owner sent after the backup was taken are lost, which the notice tells the
-  owner. A restored receipt also stops an update from being processed twice if Telegram does
-  redeliver it.
-- Work that was running at backup time comes back as interrupted and is not rerun by itself.
-- A Telegram reply that was queued but unsent at backup time is sent after the restore. It
-  may describe an older state; every reply is ids and statuses only.
+Phase 8 restores **only into sealed quarantine** (`talos restore` publishes the verified,
+still-encrypted archive with a quarantine marker). There is no activation: nothing is
+extracted into a live state root, and `talos serve`, the control socket and every owner
+command refuse a state root that is in maintenance or quarantine. Phase 8 therefore never
+sets `restored_notice` and never polls Telegram from restored state.
+
+A future live activation (not built; needs its own design and the owner's approval) must,
+offline and in this order, before `talos serve` runs on restored state:
+
+1. **Revoke** every restored grant; **supersede** every open review and disclosure request;
+   block dispatch of restored work, including accepted dependents; keep holds and decisions
+   as history. Running work comes back interrupted and is never rerun by itself.
+2. **Drop the restored outbox**: mark every unsent reply as failed without sending it. It
+   describes the past, and buttons in it name superseded requests.
+3. **Draw a fresh Telegram boundary** without executing anything:
+   - Telegram keeps unconfirmed updates for up to 24 hours, so commands and button presses
+     the owner sent after the backup can still be waiting. The restored offset may be older
+     than what Telegram last confirmed, and a restored receipt table does not know them.
+   - Fetch the waiting updates with short `getUpdates` calls and record each one as a
+     discarded receipt (update id and kind only, never text). Do not dispatch any of them.
+   - Confirm them by calling `getUpdates` with an offset one above the highest id seen.
+     Repeat until a call returns nothing; updates that arrive meanwhile are discarded the
+     same way.
+   - A negative offset alone is not enough: it forgets older updates but still returns the
+     latest one, which stays unconfirmed until a higher offset is sent. That update must be
+     recorded as discarded and confirmed like the rest.
+   - Store the new boundary (one above the highest confirmed id) as the polling offset. Never
+     move the offset backwards. If no update was waiting, leave the offset unset, so the
+     first real update re-anchors it (Telegram may pick a random id after a quiet week).
+4. Only then set `restored_notice = 1`. On the next start TALOS sends the owner one notice
+   that state was restored and that recent commands must be repeated, then clears the flag.
+
+If any step cannot be completed, the state stays in quarantine.
 
 ## Network
 
