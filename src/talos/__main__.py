@@ -7,12 +7,15 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+from talos.command import control
+from talos.command.control import StoppedActions, owner_command, validate
 from talos.command.setup import setup_telegram
 from talos.config import Installation, load_installation
 from talos.errors import ConfigError, LedgerError, StateError, TalosError
 from talos.forge.capacity import CapacityLimiter
 from talos.forge.ledger import RunLedger, RunRecord
 from talos.forge.processes import probe_group
+from talos.forge.simulated import simulated_registry
 from talos.gate.service import GateService
 from talos.gate.workspace import GitRunner, Workspace, find_git
 from talos.memory.content import ContentStore
@@ -29,6 +32,8 @@ from talos.sentinel.registry import PolicyRegistry
 from talos.serve import read_health, run_serve
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
+_CONFIGURED = object()
+"""Use the destinations of the configured runtime: the simulated ones in Phase 7 (D-060)."""
 
 
 def main(
@@ -36,7 +41,7 @@ def main(
     *,
     env: Mapping[str, str] | None = None,
     package_dir: Path = _PACKAGE_DIR,
-    registry: PolicyRegistry | None = None,
+    registry: PolicyRegistry | object | None = _CONFIGURED,
 ) -> int:
     """``registry`` names the destinations disclosure commands judge against. The
     configuration has none until live providers are enabled, so disclosure commands refuse."""
@@ -70,7 +75,8 @@ def main(
         ("goal", ("cancel", "show")),
         ("destination", ("clear",)),
     ):
-        sub = commands.add_parser(group, help=f"owner decisions for a {group}; stop TALOS first")
+        reach = "also while TALOS runs" if group == "task" else "stop TALOS first"
+        sub = commands.add_parser(group, help=f"owner decisions for a {group}; {reach}")
         sub_actions = sub.add_subparsers(dest="action", required=True)
         for name in actions_:
             entry = sub_actions.add_parser(name)
@@ -86,6 +92,17 @@ def main(
         return 1
     try:
         installation = load_installation(Path(path), package_dir=package_dir)
+        config = installation.config
+        chosen = (
+            simulated_registry(config.domains, config.categories)
+            if registry is _CONFIGURED
+            else registry
+        )
+        if not (chosen is None or isinstance(chosen, PolicyRegistry)):
+            raise ConfigError("the registry must be a policy registry")
+        payload = _payload(args)
+        if payload is not None:
+            return _owner(installation, payload, chosen)
         if args.command == "runs":
             return _runs(installation, args.action, getattr(args, "run_id", ""))
         if args.command == "state":
@@ -95,7 +112,7 @@ def main(
         if args.command in ("task", "goal", "destination"):
             return _decide(installation, args.command, args.action, args.target)
         if args.command in ("draft", "review", "workspace", "disclosure"):
-            return _gate(installation, args, registry)
+            return _gate(installation, args, chosen)
         if args.command == "serve":
             return run_serve(installation, console=args.console, live=args.live_telegram)
         if args.command == "health":
@@ -113,7 +130,9 @@ def main(
 
 
 def _gate_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
-    draft = commands.add_parser("draft", help="see and decide drafts; stop TALOS first")
+    draft = commands.add_parser(
+        "draft", help="see and decide drafts; show, diff, approve and reject also while TALOS runs"
+    )
     actions = draft.add_subparsers(dest="action", required=True)
     show = actions.add_parser("show", help="a draft, its changes, and a review request")
     show.add_argument("target", help="task id")
@@ -145,7 +164,7 @@ def _gate_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]
         help="approve although the review failed, was inconclusive or incomplete",
     )
     disclosure = commands.add_parser(
-        "disclosure", help="approve sending data to a destination; stop TALOS first"
+        "disclosure", help="approve sending data to a destination; also while TALOS runs"
     )
     disclosure_actions = disclosure.add_subparsers(dest="action", required=True)
     shown = disclosure_actions.add_parser("show", help="exactly what would be sent, and grants")
@@ -157,7 +176,7 @@ def _gate_parsers(commands: "argparse._SubParsersAction[argparse.ArgumentParser]
         entry.add_argument("request", help="disclosure request id")
         entry.add_argument("code", help="confirmation code")
         disclosure_entries.append(entry)
-    review = commands.add_parser("review", help="what waits for you; stop TALOS first")
+    review = commands.add_parser("review", help="what waits for you; also while TALOS runs")
     inbox = review.add_subparsers(dest="action", required=True).add_parser("inbox")
     space = commands.add_parser("workspace", help="Git checkpoints per goal; stop TALOS first")
     space_actions = space.add_subparsers(dest="action", required=True)
@@ -223,6 +242,84 @@ def _telegram_setup(installation: Installation, *, replace: bool) -> int:
     print(f"wrote {result.token_file} (mode 0600); Telegram was not contacted")
     print("Add this to your configuration; keep transport simulated until you authorize live use:")
     print(result.config_block)
+    return 0
+
+
+def _payload(args: argparse.Namespace) -> dict[str, object] | None:
+    """Owner commands that also reach a running TALOS through its control socket."""
+    command, action = args.command, getattr(args, "action", None)
+    if command == "draft" and action == "show" and args.output is None:
+        return {"type": "draft_show", "task": args.target, "version": args.version}
+    if command == "draft" and action == "diff":
+        return {"type": "draft_diff", "task": args.target, "from": args.from_, "to": args.to}
+    if command == "draft" and action == "approve":
+        return {
+            "type": "draft_approve",
+            "request": args.request,
+            "code": args.code,
+            "override": args.override_review,
+        }
+    if command in ("draft", "disclosure") and action == "reject":
+        return {"type": f"{command}_reject", "request": args.request, "code": args.code}
+    if command == "disclosure" and action == "show":
+        return {"type": "disclosure_show", "task": args.target, "grant_hours": args.grant_hours}
+    if command == "disclosure" and action == "approve":
+        return {"type": "disclosure_approve", "request": args.request, "code": args.code}
+    if command == "review":
+        return {"type": "review_inbox"}
+    if command == "task":
+        return {"type": f"task_{action}", "task": args.target}
+    return None
+
+
+def _owner(
+    installation: Installation, payload: dict[str, object], registry: PolicyRegistry | None
+) -> int:
+    """Through the running service when there is one; otherwise straight to the database.
+    A presented draft is confirmed only after its text was written out in full (D-065)."""
+    request = validate(payload)
+    owner = installation.config.owner_id
+    if owner is None and not str(request["type"]).startswith("task_"):
+        raise ConfigError("gate commands need owner_id in the configuration")
+    state = installation.roots.state
+    response = control.request(state, request)
+    if response is not None:
+        if not response.get("ok"):
+            raise StateError(str(response.get("error", "the running TALOS refused the request")))
+
+        def confirm_remote(request_id: str) -> None:
+            answer = control.request(state, {"type": "draft_confirm", "request": request_id})
+            if answer is None or not answer.get("ok"):
+                raise StateError("the presentation could not be confirmed")
+
+        return _emit(request, response, confirm_remote)
+    git = find_git()
+    space = Workspace(state / "workspace", None if git is None else GitRunner(git))
+    memory = open_memory(state, cleanup=space.remove_goal_dir)
+    try:
+        # Task decisions do not use the gate, so they work without an owner configured.
+        gate = GateService(memory, utc_now, owner or "unset", space, registry)
+        actions = StoppedActions(
+            SchedulingStore(memory.database, memory.content, utc_now),
+            VerificationStore(memory.database, memory.content, utc_now),
+        )
+        return _emit(request, owner_command(gate, actions, request), gate.confirm_presented)
+    finally:
+        memory.close()
+
+
+def _emit(
+    request: dict[str, object], result: dict[str, object], confirm: Callable[[str], None]
+) -> int:
+    text = str(result.get("text", ""))
+    try:
+        print(text, end="" if request["type"] == "draft_diff" else "\n")
+        sys.stdout.flush()
+    except OSError:
+        return 1  # interrupted output: the presentation stays unconfirmed
+    request_id = result.get("request_id")
+    if isinstance(request_id, str):
+        confirm(request_id)
     return 0
 
 

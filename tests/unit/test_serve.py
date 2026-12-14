@@ -3,6 +3,7 @@
 import asyncio
 import json
 import stat
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -15,7 +16,14 @@ from talos.forge.contract import ProviderReply
 from talos.forge.ledger import RunLedger
 from talos.serve import HEALTH_FILE, Server, read_health
 from tests.layout import Layout
-from tests.serve_world import OWNER_CHAT, installation, running, serve_config
+from tests.serve_world import OWNER_CHAT, installation, running, serve_config, short_layout
+
+
+@pytest.fixture
+def layout() -> Iterator[Layout]:
+    """Socket paths must be short, so these tests use a short temporary directory."""
+    with short_layout() as built:
+        yield built
 
 
 def test_serve_refuses_without_an_owner(layout: Layout) -> None:

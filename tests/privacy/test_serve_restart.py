@@ -1,11 +1,21 @@
 """Restarting `talos serve` repeats nothing and loses nothing (Task 9)."""
 
 import asyncio
+from collections.abc import Iterator
+
+import pytest
 
 from talos.command.telegram import TelegramUpdate
 from talos.forge.contract import ProviderReply
 from tests.layout import Layout
-from tests.serve_world import OWNER_CHAT, installation, running
+from tests.serve_world import OWNER_CHAT, installation, running, short_layout
+
+
+@pytest.fixture
+def layout() -> Iterator[Layout]:
+    """Socket paths must be short, so these tests use a short temporary directory."""
+    with short_layout() as built:
+        yield built
 
 
 def _count(run, sql: str) -> int:  # type: ignore[no-untyped-def]

@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from talos.command.control import ControlServer, RunningActions, owner_command
 from talos.command.messages import Template, encode
 from talos.command.notify import Notifier
 from talos.command.outbox import OutboxSender
@@ -37,7 +38,8 @@ from talos.forge.capacity import CapacityLimiter
 from talos.forge.dispatcher import Dispatcher
 from talos.forge.ledger import RunLedger
 from talos.forge.simulated import SIMULATED_DESTINATIONS, SimulatedWorker, simulated_registry
-from talos.gate.workspace import Workspace
+from talos.gate.service import GateService
+from talos.gate.workspace import GitRunner, Workspace, find_git
 from talos.memory.messaging import MessagingStore
 from talos.memory.recovery import Memory, open_memory
 from talos.memory.scheduling import SchedulingStore
@@ -136,6 +138,7 @@ class Server:
         poll_timeout: int = POLL_TIMEOUT,
         notify_interval: float = NOTIFY_INTERVAL,
         notify_window: timedelta = timedelta(seconds=10),
+        control: bool = True,
     ) -> None:
         config = installation.config
         if config.runtime.mode != "simulated":
@@ -161,6 +164,8 @@ class Server:
         self._poll_timeout = poll_timeout
         self._notify_interval = notify_interval
         self._notify_window = notify_window
+        self._control_enabled = control
+        self._control: ControlServer | None = None
         self._draining = False
         self._started = clock()
         self._last_poll_ok: datetime | None = None
@@ -245,6 +250,23 @@ class Server:
             self._restored_notice(memory, messaging, chat)
         return parts
 
+    def _control_server(self, parts: _Parts) -> ControlServer:
+        git = find_git()
+        state = self._installation.roots.state
+        gate = GateService(
+            parts.memory,
+            self._clock,
+            str(self._installation.config.owner_id),
+            Workspace(state / "workspace", None if git is None else GitRunner(git)),
+            parts.registry,
+        )
+        actions = RunningActions(
+            SchedulingStore(parts.memory.database, parts.memory.content, self._clock),
+            VerificationStore(parts.memory.database, parts.memory.content, self._clock),
+            parts.scheduler,
+        )
+        return ControlServer(state, lambda request: owner_command(gate, actions, request))
+
     def _restored_notice(self, memory: Memory, messaging: MessagingStore, chat: int) -> None:
         """After a Phase 8 restore, tell the owner once that recent commands may be lost."""
         with memory.database.transaction(outermost=True):
@@ -264,6 +286,9 @@ class Server:
         stopping = asyncio.Event()
         crashed = False
         try:
+            if self._control_enabled:
+                self._control = self._control_server(parts)
+                await self._control.start()
             start = getattr(self._transport, "start", None)
             if start is not None:
                 await start()
@@ -288,6 +313,8 @@ class Server:
             waiter.cancel()
             await self._shutdown(parts, stopping, force, workers, loops)
         finally:
+            if self._control is not None:
+                await self._control.close()
             close = getattr(self._transport, "close", None)
             if close is not None:
                 with contextlib.suppress(Exception):

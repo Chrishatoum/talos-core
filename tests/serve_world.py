@@ -2,16 +2,35 @@
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Callable
+import os
+import shutil
+import tempfile
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 
 from talos.command.simulated import SimulatedTransport
 from talos.config import Installation, load_installation
 from talos.serve import Server
-from tests.layout import Layout
+from tests.layout import Layout, make_layout
 
 OWNER_CHAT = 4242
+
+
+def _short_tmp() -> str:
+    system = os.path.realpath(tempfile.gettempdir())
+    return system if len(system) <= 40 else os.path.realpath("/tmp")  # noqa: S108 - short path
+
+
+@contextlib.contextmanager
+def short_layout() -> Iterator[Layout]:
+    """A layout under a short temporary path: a Unix socket path is at most 104 bytes."""
+    base = Path(tempfile.mkdtemp(prefix="t7-", dir=_short_tmp()))
+    try:
+        yield make_layout(base)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
 
 
 def serve_config(

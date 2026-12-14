@@ -322,3 +322,17 @@ def test_only_the_bot_api_transport_imports_telegram() -> None:
     """Phase 7: python-telegram-bot is an HTTP client behind one adapter (D-063)."""
     sources = [(path.name, tree) for path, tree in trees(SRC)]
     assert importers_of(sources, ("telegram",)) == {"botapi.py"}
+
+
+def test_the_test_guard_still_refuses_network_sockets() -> None:
+    import socket
+
+    import pytest
+
+    for family in (socket.AF_INET, socket.AF_INET6):
+        connection = socket.socket(family, socket.SOCK_STREAM)
+        try:
+            with pytest.raises(RuntimeError, match="network access is disabled"):
+                connection.connect(("127.0.0.1", 9) if family == socket.AF_INET else ("::1", 9))
+        finally:
+            connection.close()

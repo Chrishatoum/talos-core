@@ -233,7 +233,7 @@ def test_cli_disclosure_show_and_approve(
             [*arguments, "--config", config],
             env={},
             package_dir=layout.package,
-            registry=registry,  # type: ignore[arg-type]
+            registry=registry,
         )
 
     from tests.dispatch_world import close_memory

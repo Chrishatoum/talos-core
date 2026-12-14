@@ -67,8 +67,17 @@ class GateService:
     # -- showing --------------------------------------------------------------------------
 
     def show(self, task_id: str, version: int | None = None) -> str:
-        """The header, the change from the previous version and the sanitized draft. Showing
-        the current version of a draft waiting for the owner presents it for a decision."""
+        return self.present(task_id, version)[0]
+
+    def confirm_presented(self, request_id: str) -> None:
+        """Call only after the presentation was written out in full (D-065)."""
+        self._approvals.confirm_presented(request_id)
+
+    def present(self, task_id: str, version: int | None = None) -> tuple[str, str | None]:
+        """The header, the change from the previous version and the sanitized draft, and the
+        review request it opens. Showing the current version of a draft waiting for the owner
+        presents it for a decision; Telegram may decide it only after ``confirm_presented``."""
+        request_id: str | None = None
         versions = self._versions(task_id)
         chosen = self._pick(versions, version)
         facts = self._scheduling.facts(task_id)
@@ -84,6 +93,7 @@ class GateService:
         current = chosen.number == len(versions)
         if current and facts.acceptance in WAITING_FOR_OWNER:
             request = self._approvals.present(task_id)
+            request_id = request.request_id
             expires = parse_time(request.expires_at).astimezone().strftime("%Y-%m-%d %H:%M %Z")
             lines.append(
                 f"review request {request.request_id}  code {request.code}  expires {expires}"
@@ -105,7 +115,7 @@ class GateService:
         lines.append("")
         lines.append(f"--- draft v{chosen.number} ---")
         lines.append(sanitize(data))
-        return "\n".join(lines)
+        return "\n".join(lines), request_id
 
     def diff(self, task_id: str, from_: int | None, to: int | None) -> str:
         versions = self._versions(task_id)
